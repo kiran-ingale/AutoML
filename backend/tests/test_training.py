@@ -1,3 +1,4 @@
+import json
 from collections.abc import Generator
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -14,7 +15,12 @@ from backend.app.core.config import get_settings
 from backend.app.core.db import get_db
 from backend.app.main import app
 from backend.app.models import Artifact, Base, Run
-from backend.app.pipeline.gbdt_path import TrainingError, TrainingResult
+from backend.app.pipeline.evaluation import EvaluationError, evaluate_models
+from backend.app.pipeline.gbdt_path import (
+    TrainingError,
+    TrainingResult,
+    save_training_result,
+)
 from backend.app.pipeline.router import RouterCapabilities
 from backend.app.schemas.training import TrainingRequest
 from backend.app.services import training as training_service
@@ -165,17 +171,14 @@ def test_background_training_persists_success_and_artifacts(
         model_path = kwargs["output_directory"] / "model"
         model_path.mkdir(parents=True)
         (model_path / "predictor.txt").write_text("mock model", encoding="utf-8")
-        leaderboard_path = kwargs["output_directory"] / "leaderboard.csv"
-        leaderboard_path.write_text(
-            "model,score_test\nMockModel,0.9\n", encoding="utf-8"
+        prepared = kwargs["prepared"]
+        evaluation = evaluate_models(
+            prepared,
+            selected_model="MockModel",
+            primary_metric="accuracy",
+            predictions={"MockModel": ["yes"] * len(prepared.y_validation)},
         )
-        return TrainingResult(
-            model_path=model_path,
-            leaderboard_path=leaderboard_path,
-            leaderboard=[{"model": "MockModel", "score_test": 0.9}],
-            best_model="MockModel",
-            evaluation_metric="accuracy",
-        )
+        return save_training_result(kwargs["output_directory"], evaluation)
 
     monkeypatch.setattr(training_service, "train_autogluon", fake_train_autogluon)
     train_run_background(session_factory, run_id=run_id, config=config)
@@ -189,10 +192,15 @@ def test_background_training_persists_success_and_artifacts(
         assert run.route["best_model"] == "MockModel"
         assert run.route["evaluation_metric"] == "accuracy"
         assert "rationale" in run.route
-        assert run.leaderboard == [{"model": "MockModel", "score_test": 0.9}]
+        assert run.leaderboard[0]["model"] == "MockModel"
+        assert run.leaderboard[0]["score_test"] == 0.5
         assert run.preprocessing["target_column"] == "target"
         artifacts = session.query(Artifact).filter_by(run_id=run_id).all()
-        assert {artifact.type for artifact in artifacts} == {"model", "leaderboard"}
+        assert {artifact.type for artifact in artifacts} == {
+            "model",
+            "leaderboard",
+            "evaluation",
+        }
         assert all(
             (storage_dir / artifact.storage_path).exists() for artifact in artifacts
         )
@@ -207,7 +215,7 @@ def test_selected_tfm_engine_is_dispatched_and_persisted(
     monkeypatch.setattr(
         training_service,
         "detect_router_capabilities",
-        lambda: RouterCapabilities(True, True, False),
+        lambda: RouterCapabilities(True, True, False, None, True, True),
     )
     with session_factory() as session:
         request = TrainingRequest(
@@ -225,17 +233,14 @@ def test_selected_tfm_engine_is_dispatched_and_persisted(
         model_path = kwargs["output_directory"] / "model"
         model_path.mkdir(parents=True)
         (model_path / "predictor.joblib").write_text("mock model", encoding="utf-8")
-        leaderboard_path = kwargs["output_directory"] / "leaderboard.csv"
-        leaderboard_path.write_text(
-            "model,score_test\nMockTabPFN,0.9\n", encoding="utf-8"
+        prepared = kwargs["prepared"]
+        evaluation = evaluate_models(
+            prepared,
+            selected_model="MockTabPFN",
+            primary_metric="accuracy",
+            predictions={"MockTabPFN": ["yes"] * len(prepared.y_validation)},
         )
-        return TrainingResult(
-            model_path=model_path,
-            leaderboard_path=leaderboard_path,
-            leaderboard=[{"model": "MockTabPFN", "score_test": 0.9}],
-            best_model="MockTabPFN",
-            evaluation_metric="accuracy",
-        )
+        return save_training_result(kwargs["output_directory"], evaluation)
 
     monkeypatch.setattr(training_service, "train_tfm", fake_train_tfm)
     train_run_background(session_factory, run_id=run_id, config=config)
@@ -250,7 +255,11 @@ def test_selected_tfm_engine_is_dispatched_and_persisted(
         assert run.route["engine"] == "tabpfn"
         assert run.route["best_model"] == "MockTabPFN"
         artifacts = session.query(Artifact).filter_by(run_id=run_id).all()
-        assert {artifact.type for artifact in artifacts} == {"model", "leaderboard"}
+        assert {artifact.type for artifact in artifacts} == {
+            "model",
+            "leaderboard",
+            "evaluation",
+        }
         assert all(
             (storage_dir / artifact.storage_path).exists() for artifact in artifacts
         )
@@ -341,3 +350,113 @@ def test_training_request_rejects_metric_for_wrong_task() -> None:
     )
 
     assert response.status_code == 422
+
+
+@pytest.fixture
+def evaluation_client(database_and_storage, monkeypatch):
+    factory, _ = database_and_storage
+
+    def override_db():
+        with factory() as session:
+            yield session
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+    monkeypatch.setattr(runs_api, "get_session_factory", lambda: factory)
+    with TestClient(app) as client:
+        yield client
+
+
+def test_evaluation_api_tracks_attempt_and_rejects_mismatched_artifacts(
+    database_and_storage, evaluation_client, monkeypatch
+):
+    factory, storage = database_and_storage
+    client = evaluation_client
+    assert client.get(f"/runs/{uuid4()}/evaluation").status_code == 404
+    run_id = create_run_with_dataset(factory, storage)
+    url = f"/runs/{run_id}"
+    assert client.get(url + "/evaluation").json()["status"] == "unavailable"
+    with factory() as session:
+        run = queue_training(session, run_id=run_id, request=valid_request())
+        config = dict(run.training_config)
+    pending = client.get(url + "/evaluation").json()
+    assert pending["status"] == "pending"
+    assert pending["attempt_id"] == config["attempt_id"]
+
+    def fake_train(**kwargs):
+        (kwargs["output_directory"] / "model").mkdir(parents=True)
+        data = kwargs["prepared"]
+        return save_training_result(
+            kwargs["output_directory"],
+            evaluate_models(
+                data,
+                selected_model="mock",
+                primary_metric="accuracy",
+                predictions={"mock": ["yes"] * len(data.y_validation)},
+            ),
+        )
+
+    monkeypatch.setattr(training_service, "train_autogluon", fake_train)
+    train_run_background(factory, run_id=run_id, config=config)
+    payload = client.get(url + "/evaluation").json()
+    assert payload["status"] == "completed"
+    evaluation = payload["evaluation"]
+    assert evaluation["run_id"] == str(run_id)
+    assert evaluation["attempt_id"] == config["attempt_id"]
+    assert evaluation["engine"] == "autogluon.tabular"
+    result = evaluation["result"]
+    assert result["selected_model"] == "mock"
+    assert result["split"]["partition"] == "final_test"
+    assert result["split"]["test_rows"] == 4
+    assert result["split"]["training_rows"] == 16
+    assert result["split"]["random_state"] == 42
+    assert result["split"]["method"] == "stratified"
+    assert len(result["split"]["row_indices_sha256"]) == 64
+    assert result["leaderboard"][0]["metrics"]["accuracy"]["value"] == 0.5
+    artifacts = client.get(url + "/artifacts").json()
+    path = storage / next(
+        a["storage_path"] for a in artifacts if a["type"] == "evaluation"
+    )
+    assert path.parent.name == config["attempt_id"]
+    assert json.loads(path.read_text(encoding="utf-8")) == evaluation
+    for field in ("attempt_id", "run_id"):
+        path.write_text(
+            json.dumps({**evaluation, field: str(uuid4())}), encoding="utf-8"
+        )
+        rejected = client.get(url + "/evaluation").json()
+        assert rejected["status"] == "unavailable" and rejected["evaluation"] is None
+    path.write_text("{broken", encoding="utf-8")
+    assert client.get(url + "/evaluation").json()["status"] == "unavailable"
+    path.unlink()
+    assert client.get(url + "/evaluation").json()["status"] == "unavailable"
+
+
+def test_evaluation_failure_keeps_model_and_retry_has_new_pending_state(
+    database_and_storage, evaluation_client, monkeypatch
+):
+    factory, storage = database_and_storage
+    run_id = create_run_with_dataset(factory, storage)
+    url = f"/runs/{run_id}"
+
+    def fail_evaluation(**kwargs):
+        model = kwargs["output_directory"] / "model"
+        model.mkdir(parents=True)
+        (model / "model.bin").write_bytes(b"trained")
+        raise EvaluationError("No matching predictions.")
+
+    monkeypatch.setattr(training_service, "train_autogluon", fail_evaluation)
+    client = evaluation_client
+    queued = client.post(url + "/train", json=valid_request().model_dump())
+    assert queued.status_code == 202
+    response = client.get(url + "/evaluation").json()
+    assert response["status"] == "failed"
+    assert response["detail"] == "No matching predictions."
+    assert client.get(url).json()["error_stage"] == "evaluation"
+    artifacts = client.get(url + "/artifacts").json()
+    assert [a["type"] for a in artifacts] == ["model"]
+    assert (storage / artifacts[0]["storage_path"] / "model.bin").is_file()
+    with factory() as session:
+        queue_training(session, run_id=run_id, request=valid_request())
+    retry = client.get(url + "/evaluation").json()
+    assert retry["attempt_id"] != response["attempt_id"]
+    assert retry["status"] == "pending"
+    assert retry["evaluation"] is None

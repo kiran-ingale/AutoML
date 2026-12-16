@@ -1,6 +1,5 @@
 import logging
 import shutil
-from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -9,6 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.core.config import get_settings
 from backend.app.models import Artifact, Run
+from backend.app.pipeline.evaluation import EvaluationError
 from backend.app.pipeline.gbdt_path import TrainingError, train_autogluon
 from backend.app.pipeline.preprocessing import PreprocessingError
 from backend.app.pipeline.router import (
@@ -18,8 +18,10 @@ from backend.app.pipeline.router import (
 )
 from backend.app.pipeline.tfm_path import train_tfm
 from backend.app.repositories import get_run
+from backend.app.schemas.evaluation import EvaluationArtifact
 from backend.app.schemas.training import TrainingRequest
 from backend.app.services.datasets import dataset_path_for_run
+from backend.app.services.evaluation import attempt_directory, save_evaluation
 from backend.app.services.preprocessing import prepare_run_dataset
 
 logger = logging.getLogger(__name__)
@@ -107,13 +109,18 @@ def _update_run_failure(
         run.status = "failed"
         run.error_stage = stage
         run.error_message = message
+        if stage == "evaluation" and run.training_config:
+            relative = (
+                attempt_directory(run_id, UUID(run.training_config["attempt_id"]))
+                / "model"
+            )
+            if (get_settings().storage_dir / relative).is_dir():
+                session.add(
+                    Artifact(
+                        run_id=run_id, type="model", storage_path=relative.as_posix()
+                    )
+                )
         session.commit()
-
-
-def _training_paths(run_id: UUID, attempt_id: str) -> tuple[Path, str]:
-    storage_root = get_settings().storage_dir.resolve()
-    relative_path = (Path("runs") / str(run_id) / "attempts" / attempt_id).as_posix()
-    return storage_root / Path(relative_path), relative_path
 
 
 def train_run_background(
@@ -122,8 +129,10 @@ def train_run_background(
     run_id: UUID,
     config: dict[str, Any],
 ) -> None:
-    attempt_id = str(config["attempt_id"])
-    output_directory, relative_directory = _training_paths(run_id, attempt_id)
+    attempt_id = UUID(config["attempt_id"])
+    relative = attempt_directory(run_id, attempt_id)
+    output_directory = get_settings().storage_dir.resolve() / relative
+    relative_directory = relative.as_posix()
     with session_factory() as session:
         run = get_run(session, run_id)
         if run is None:
@@ -188,6 +197,16 @@ def train_run_background(
         else:
             raise TrainingError(f"Unknown selected model path {config['path']!r}.")
 
+        current_stage = "evaluation"
+        evaluation_artifact = save_evaluation(
+            EvaluationArtifact(
+                run_id=run_id,
+                attempt_id=attempt_id,
+                engine=config["engine"],
+                result=result.evaluation,
+            )
+        )
+        current_stage = "persistence"
         leaderboard_relative = f"{relative_directory}/leaderboard.csv"
         model_relative = f"{relative_directory}/model"
         with session_factory() as session:
@@ -205,6 +224,7 @@ def train_run_background(
             run.error_message = None
             session.add_all(
                 [
+                    evaluation_artifact,
                     Artifact(
                         run_id=run_id,
                         type="model",
@@ -220,6 +240,11 @@ def train_run_background(
             session.commit()
         logger.info(
             "Training run %s succeeded with model %s", run_id, result.best_model
+        )
+    except EvaluationError as exc:
+        logger.error("Evaluation failed for run %s: %s", run_id, exc)
+        _update_run_failure(
+            session_factory, run_id=run_id, stage="evaluation", message=str(exc)
         )
     except (PreprocessingError, FileNotFoundError, TrainingError) as exc:
         if isinstance(exc, TrainingError):
@@ -254,7 +279,11 @@ def train_run_background(
         if output_directory.exists():
             with session_factory() as session:
                 run = get_run(session, run_id)
-                if run is not None and run.status != "succeeded":
+                if (
+                    run is not None
+                    and run.status != "succeeded"
+                    and run.error_stage != "evaluation"
+                ):
                     try:
                         shutil.rmtree(output_directory)
                     except OSError:

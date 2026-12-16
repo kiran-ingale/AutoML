@@ -7,7 +7,7 @@ myenv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
-benchmark/.pytest-tmp/
+research/benchmark/.pytest-tmp/
 .mypy_cache/
 .ruff_cache/
 .coverage

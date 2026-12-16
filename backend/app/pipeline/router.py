@@ -88,9 +88,7 @@ def detect_router_capabilities() -> RouterCapabilities:
         # that the current checkpoint terms were accepted. TabICL readiness is
         # an operator attestation that the pinned checkpoint can be accessed.
         tabpfn_ready=(
-            tabpfn_available
-            and tabpfn_token_configured
-            and tabpfn_license_accepted
+            tabpfn_available and tabpfn_token_configured and tabpfn_license_accepted
         ),
         tabicl_ready=tabicl_available and tabicl_ready,
     )
@@ -227,6 +225,7 @@ def route_training(
         else:
             eligible.append("tabicl")
 
+    performance_evidence_used = False
     # Priority determines policy intent, but cannot override hard capability
     # gates or fabricate evidence that one model is faster/more accurate.
     if path_override == "gbdt":
@@ -262,12 +261,14 @@ def route_training(
             "design; TFM MATLAB readiness is not verified here."
         )
     elif priority == "speed":
-        selected_path, engine, rationale = _choose_by_speed_evidence(
-            eligible=eligible,
-            performance_evidence=performance_evidence,
-            exclusions=exclusions,
-            training_rows=training_rows,
-            feature_count=feature_count,
+        selected_path, engine, rationale, performance_evidence_used = (
+            _choose_by_speed_evidence(
+                eligible=eligible,
+                performance_evidence=performance_evidence,
+                exclusions=exclusions,
+                training_rows=training_rows,
+                feature_count=feature_count,
+            )
         )
     else:
         # Accuracy preference alone is not evidence of a family advantage.
@@ -311,13 +312,13 @@ def route_training(
         selection_basis=(
             "explicit_user_override"
             if path_override
-            else "validated_speed_evidence"
-            if priority == "speed" and "evidence supports" in rationale
-            else "requirements_and_conservative_fallback"
+            else (
+                "validated_speed_evidence"
+                if performance_evidence_used
+                else "requirements_and_conservative_fallback"
+            )
         ),
-        performance_evidence_used=(
-            priority == "speed" and "evidence supports" in rationale
-        ),
+        performance_evidence_used=performance_evidence_used,
     )
 
 
@@ -328,7 +329,7 @@ def _choose_by_speed_evidence(
     exclusions: list[str],
     training_rows: int,
     feature_count: int,
-) -> tuple[ModelPath, str, str]:
+) -> tuple[ModelPath, str, str, bool]:
     """Use only prevalidated, scenario-matched end-to-end speed evidence."""
     if performance_evidence:
         evidence = performance_evidence
@@ -341,24 +342,20 @@ def _choose_by_speed_evidence(
             and evidence.get("feature_count_max", -1) >= feature_count
             and evidence.get("hardware") in {"cpu", "cuda"}
             and evidence.get("path") in {"gbdt", "tfm"}
-            and (
-                evidence["path"] == "gbdt"
-                or evidence.get("engine") in eligible
-            )
+            and (evidence["path"] == "gbdt" or evidence.get("engine") in eligible)
             and isinstance(evidence.get("p95_seconds"), (int, float))
             and evidence["p95_seconds"] > 0
         ):
             path: ModelPath = evidence["path"]
-            engine = (
-                "autogluon.tabular"
-                if path == "gbdt"
-                else str(evidence["engine"])
-            )
+            engine = "autogluon.tabular" if path == "gbdt" else str(evidence["engine"])
             return (
                 path,
                 engine,
-                f"{engine} was selected for speed because validated, scenario-matched "
-                f"end-to-end evidence supports it (p95 {evidence['p95_seconds']:.3g}s).",
+                (
+                    f"{engine} was selected for speed because validated, scenario-matched "
+                    f"end-to-end evidence supports it (p95 {evidence['p95_seconds']:.3g}s)."
+                ),
+                True,
             )
 
     exclusions.append(
@@ -368,9 +365,12 @@ def _choose_by_speed_evidence(
     return (
         "gbdt",
         "autogluon.tabular",
-        "AutoGluon/GBDT was selected because speed is the priority, but no "
-        "validated end-to-end latency evidence supports a TFM route for this "
-        "profile and hardware scenario.",
+        (
+            "AutoGluon/GBDT was selected because speed is the priority, but no "
+            "validated end-to-end latency evidence supports a TFM route for this "
+            "profile and hardware scenario."
+        ),
+        False,
     )
 
 

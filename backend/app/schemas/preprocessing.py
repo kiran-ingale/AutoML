@@ -8,13 +8,14 @@ class PreprocessingSummary(BaseModel):
 
     target_column: str
     task_type: Literal["classification", "regression"]
-    split_method: str
+    split_method: Literal["random", "stratified"]
     test_size: float = Field(gt=0, lt=1)
     random_state: int
     original_rows: int = Field(gt=0)
     rows_without_target: int = Field(ge=0)
     training_rows: int = Field(gt=0)
     validation_rows: int = Field(gt=0)
+    holdout_role: Literal["validation", "final_test"] = "validation"
     input_feature_count: int = Field(gt=0)
     output_feature_count: int = Field(gt=0)
     numeric_columns: list[str]

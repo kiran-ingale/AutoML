@@ -32,6 +32,22 @@ def test_autogluon_adapter_selects_binary_cpu_training(
     captured: dict[str, object] = {}
 
     class FakePredictor:
+        can_predict_proba = True
+
+        @property
+        def model_best(self):
+            assert "predicted" not in captured
+            return "MockModel"
+
+        def predict_multi(self, data):
+            captured["predicted"] = data
+            correct = data["number"].map(lambda x: f"class-{x % 2}")
+            wrong = data["number"].map(lambda x: f"class-{1 - x % 2}")
+            return {"TestWinner": correct, "MockModel": wrong}
+
+        def predict_proba_multi(self, data):
+            return {}
+
         def __init__(self, **kwargs) -> None:
             captured["init"] = kwargs
             Path(kwargs["path"]).mkdir(parents=True)
@@ -42,7 +58,10 @@ def test_autogluon_adapter_selects_binary_cpu_training(
         def leaderboard(self, **kwargs) -> pd.DataFrame:
             captured["leaderboard"] = kwargs
             return pd.DataFrame(
-                [{"model": "MockModel", "score_test": 0.9, "score_val": float("nan")}]
+                [
+                    {"model": "MockModel", "score_val": float("nan")},
+                    {"model": "TestWinner", "score_val": 0.5},
+                ]
             )
 
     monkeypatch.setattr(gbdt_path, "TabularPredictor", FakePredictor)
@@ -59,7 +78,18 @@ def test_autogluon_adapter_selects_binary_cpu_training(
     assert captured["fit"]["time_limit"] == 5
     assert captured["fit"]["use_bag_holdout"] is True
     assert result.best_model == "MockModel"
-    assert result.leaderboard[0]["score_val"] is None
+    assert "tuning_data" not in captured["fit"]
+    assert "data" not in captured["leaderboard"]
+    assert "target" not in captured["predicted"]
+    assert set(captured["fit"]["train_data"].index).isdisjoint(
+        captured["predicted"].index
+    )
+    assert result.leaderboard[0]["model"] == "TestWinner"
+    assert result.leaderboard[0]["score_test"] == 1.0
+    assert not result.leaderboard[0]["selected"]
+    assert result.leaderboard[1]["score_val"] is None
+    assert result.leaderboard[1]["selected"]
+    assert result.evaluation.split.test_rows == 12
     assert result.model_path.is_dir()
     assert result.leaderboard_path.is_file()
 

@@ -23,6 +23,7 @@ class PreprocessingError(ValueError):
 @dataclass(frozen=True)
 class PreparedDataset:
     X_train_raw: pd.DataFrame
+    # Legacy validation field names refer to the outer holdout (see holdout_role).
     X_validation_raw: pd.DataFrame
     X_train: pd.DataFrame | sparse.spmatrix
     X_validation: pd.DataFrame | sparse.spmatrix
@@ -92,7 +93,7 @@ def prepare_dataset(
         )
 
     stratify = None
-    split_method = "random"
+    split_method: Literal["random", "stratified"] = "random"
     if task_type == "classification":
         class_counts = y.value_counts(dropna=True)
         class_count = len(class_counts)
@@ -242,6 +243,7 @@ def prepare_dataset(
         rows_without_target=rows_without_target,
         training_rows=len(y_train),
         validation_rows=len(y_validation),
+        holdout_role="final_test",
         input_feature_count=len(dataframe.columns) - 1,
         output_feature_count=output_feature_count,
         numeric_columns=numeric_columns,

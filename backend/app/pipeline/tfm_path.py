@@ -3,18 +3,7 @@ import logging
 from pathlib import Path
 from typing import Any, Literal
 
-import numpy as np
-import pandas as pd
-from sklearn.metrics import (
-    accuracy_score,
-    f1_score,
-    log_loss,
-    mean_absolute_error,
-    mean_squared_error,
-    r2_score,
-    roc_auc_score,
-)
-
+from backend.app.pipeline.evaluation import EvaluationError, evaluate_models
 from backend.app.pipeline.gbdt_path import (
     DEFAULT_METRIC,
     SUPPORTED_METRICS,
@@ -22,8 +11,10 @@ from backend.app.pipeline.gbdt_path import (
     TaskType,
     TrainingError,
     TrainingResult,
+    save_training_result,
 )
 from backend.app.pipeline.preprocessing import PreparedDataset
+from backend.app.schemas.training import EvaluationMetric
 
 logger = logging.getLogger(__name__)
 
@@ -36,48 +27,13 @@ TABICL_CLASSIFICATION_SHA256 = (
 )
 
 
-def _metric_score(
-    *,
-    metric: str,
-    task_type: TaskType,
-    y_true: pd.Series,
-    predictions: np.ndarray,
-    probabilities: np.ndarray | None,
-    classes: np.ndarray | None,
-) -> float:
-    if task_type == "regression":
-        if metric == "root_mean_squared_error":
-            return -float(np.sqrt(mean_squared_error(y_true, predictions)))
-        if metric == "mean_absolute_error":
-            return -float(mean_absolute_error(y_true, predictions))
-        return float(r2_score(y_true, predictions))
-
-    if metric == "accuracy":
-        return float(accuracy_score(y_true, predictions))
-    if metric == "f1":
-        average = "binary" if classes is not None and len(classes) == 2 else "macro"
-        options: dict[str, Any] = {"average": average}
-        if average == "binary" and classes is not None:
-            options["pos_label"] = classes[1]
-        return float(f1_score(y_true, predictions, **options))
-    if probabilities is None or classes is None:
-        raise TrainingError(
-            f"Metric {metric!r} requires class probabilities from the TFM."
-        )
-    if metric == "log_loss":
-        return -float(log_loss(y_true, probabilities, labels=classes))
-    if len(classes) != 2:
-        raise TrainingError("ROC AUC is supported only for binary classification.")
-    return float(roc_auc_score(y_true, probabilities[:, 1]))
-
-
 def train_tfm(
     *,
     engine: Literal["tabpfn", "tabicl"],
     prepared: PreparedDataset,
     task_type: TaskType,
     output_directory: Path,
-    evaluation_metric: str | None = None,
+    evaluation_metric: EvaluationMetric | None = None,
     random_state: int = 42,
     device: Literal["cpu", "cuda"] = "cpu",
 ) -> TrainingResult:
@@ -104,30 +60,8 @@ def train_tfm(
             device=device,
         )
         model.fit(prepared.X_train_raw, prepared.y_train)
-        predictions = np.asarray(model.predict(prepared.X_validation_raw))
-        classes = (
-            np.asarray(model.classes_)
-            if task_type == "classification" and hasattr(model, "classes_")
-            else None
-        )
-        probabilities = (
-            np.asarray(model.predict_proba(prepared.X_validation_raw))
-            if task_type == "classification" and metric in {"roc_auc", "log_loss"}
-            else None
-        )
-        score = _metric_score(
-            metric=metric,
-            task_type=task_type,
-            y_true=prepared.y_validation,
-            predictions=predictions,
-            probabilities=probabilities,
-            classes=classes,
-        )
-
         model_path = output_directory / "model"
-        leaderboard_path = output_directory / "leaderboard.csv"
         model_path.mkdir(parents=True, exist_ok=True)
-        leaderboard_path.parent.mkdir(parents=True, exist_ok=True)
         if engine == "tabpfn":
             model.save_fit_state(model_path / "predictor.tabpfn_fit")
         else:
@@ -136,27 +70,37 @@ def train_tfm(
                 save_model_weights=False,
                 save_training_data=True,
             )
-        leaderboard = [
-            {
-                "model": type(model).__name__,
-                "score_test": score,
-                "eval_metric": metric,
-            }
-        ]
-        pd.DataFrame(leaderboard).to_csv(leaderboard_path, index=False)
-        return TrainingResult(
-            model_path=model_path,
-            leaderboard_path=leaderboard_path,
-            leaderboard=leaderboard,
-            best_model=type(model).__name__,
-            evaluation_metric=metric,
-        )
     except TrainingError:
         raise
     except Exception as exc:
         logger.exception("%s training failed", engine)
         raise TrainingError(
             f"{engine} training failed ({type(exc).__name__})."
+        ) from exc
+
+    try:
+        name = type(model).__name__
+        predictions = model.predict(prepared.X_validation_raw)
+        probabilities = None
+        if task_type == "classification" and hasattr(model, "predict_proba"):
+            try:
+                probabilities = {name: model.predict_proba(prepared.X_validation_raw)}
+            except NotImplementedError:
+                probabilities = None
+        evaluation = evaluate_models(
+            prepared,
+            selected_model=name,
+            primary_metric=metric,
+            predictions={name: predictions},
+            probabilities=probabilities,
+            probability_classes=getattr(model, "classes_", None),
+        )
+        return save_training_result(output_directory, evaluation)
+    except EvaluationError:
+        raise
+    except Exception as exc:
+        raise EvaluationError(
+            f"{engine} evaluation failed ({type(exc).__name__})."
         ) from exc
 
 

@@ -7,7 +7,14 @@ import numpy as np
 import pandas as pd
 from autogluon.tabular import TabularPredictor
 
+from backend.app.pipeline.evaluation import (
+    EvaluationError,
+    evaluate_models,
+    signed_score,
+)
 from backend.app.pipeline.preprocessing import PreparedDataset
+from backend.app.schemas.evaluation import EvaluationResult
+from backend.app.schemas.training import EvaluationMetric
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +30,7 @@ SUPPORTED_METRICS: dict[AutoGluonProblemType, set[str]] = {
         "r2",
     },
 }
-DEFAULT_METRIC: dict[TaskType, str] = {
+DEFAULT_METRIC: dict[TaskType, EvaluationMetric] = {
     "classification": "accuracy",
     "regression": "root_mean_squared_error",
 }
@@ -38,8 +45,15 @@ class TrainingResult:
     model_path: Path
     leaderboard_path: Path
     leaderboard: list[dict[str, Any]]
-    best_model: str
-    evaluation_metric: str
+    evaluation: EvaluationResult
+
+    @property
+    def best_model(self) -> str:
+        return self.evaluation.selected_model
+
+    @property
+    def evaluation_metric(self) -> EvaluationMetric:
+        return self.evaluation.primary_metric
 
 
 def _json_safe(value: Any) -> Any:
@@ -60,14 +74,38 @@ def _json_safe(value: Any) -> Any:
     return str(value)
 
 
-def _training_frame(
-    X: pd.DataFrame,
-    y: pd.Series,
-    target_column: str,
-) -> pd.DataFrame:
-    frame = X.copy()
-    frame[target_column] = y
-    return frame
+def save_training_result(
+    output_directory: Path,
+    evaluation: EvaluationResult,
+    validation_leaderboard: pd.DataFrame | None = None,
+) -> TrainingResult:
+    """Preserve native validation metadata and signed scores for existing clients."""
+    metadata = {}
+    if validation_leaderboard is not None:
+        metadata = {
+            row["model"]: _json_safe(row)
+            for row in validation_leaderboard.to_dict(orient="records")
+        }
+    metric = evaluation.primary_metric
+    leaderboard = [
+        {
+            **metadata.get(entry.model, {}),
+            "model": entry.model,
+            "score_test": signed_score(entry.metrics[metric]),
+            "eval_metric": metric,
+            "selected": entry.selected,
+            "test_rank": entry.rank,
+        }
+        for entry in evaluation.leaderboard
+    ]
+    leaderboard_path = output_directory / "leaderboard.csv"
+    pd.DataFrame(leaderboard).to_csv(leaderboard_path, index=False)
+    return TrainingResult(
+        model_path=output_directory / "model",
+        leaderboard_path=leaderboard_path,
+        leaderboard=leaderboard,
+        evaluation=evaluation,
+    )
 
 
 def train_autogluon(
@@ -77,7 +115,7 @@ def train_autogluon(
     task_type: TaskType,
     output_directory: Path,
     time_limit_seconds: int,
-    evaluation_metric: str | None = None,
+    evaluation_metric: EvaluationMetric | None = None,
 ) -> TrainingResult:
     metric = evaluation_metric or DEFAULT_METRIC[task_type]
     if task_type == "classification":
@@ -95,17 +133,13 @@ def train_autogluon(
         )
 
     model_path = output_directory / "model"
-    leaderboard_path = output_directory / "leaderboard.csv"
     output_directory.mkdir(parents=True, exist_ok=True)
-    train_data = _training_frame(
-        prepared.X_train_raw,
-        prepared.y_train,
-        target_column,
-    )
-    validation_data = _training_frame(
-        prepared.X_validation_raw,
-        prepared.y_validation,
-        target_column,
+    train_data = prepared.X_train_raw.copy()
+    train_data[target_column] = prepared.y_train
+    positive_class = (
+        sorted(prepared.y_train.unique().tolist())[1]
+        if problem_type == "binary"
+        else None
     )
 
     try:
@@ -113,12 +147,12 @@ def train_autogluon(
             label=target_column,
             problem_type=problem_type,
             eval_metric=metric,
+            positive_class=positive_class,
             path=str(model_path),
             verbosity=2,
         )
         predictor.fit(
             train_data=train_data,
-            tuning_data=validation_data,
             time_limit=time_limit_seconds,
             presets="good_quality",
             num_gpus=0,
@@ -126,29 +160,33 @@ def train_autogluon(
             use_bag_holdout=True,
             fit_weighted_ensemble=False,
         )
-        leaderboard_frame = predictor.leaderboard(
-            data=validation_data,
-            silent=True,
-        )
-        if leaderboard_frame.empty:
-            raise TrainingError("AutoGluon completed without leaderboard results.")
-
-        leaderboard_path.parent.mkdir(parents=True, exist_ok=True)
-        leaderboard_frame.to_csv(leaderboard_path, index=False)
-        leaderboard = [
-            _json_safe(row) for row in leaderboard_frame.to_dict(orient="records")
-        ]
-        return TrainingResult(
-            model_path=model_path,
-            leaderboard_path=leaderboard_path,
-            leaderboard=leaderboard,
-            best_model=str(leaderboard_frame.iloc[0]["model"]),
-            evaluation_metric=metric,
-        )
-    except TrainingError:
-        raise
+        # AutoGluon selects and optionally refits using only the inner training data.
+        selected = predictor.model_best
+        validation_board = predictor.leaderboard(silent=True)
     except Exception as exc:
         logger.exception("AutoGluon training failed")
         raise TrainingError(
             f"AutoGluon training failed ({type(exc).__name__})."
+        ) from exc
+
+    try:
+        # The outer split is never supplied to fit, calibration, or model selection.
+        test_features = prepared.X_validation_raw
+        predictions = predictor.predict_multi(test_features)
+        probabilities = None
+        if task_type == "classification" and predictor.can_predict_proba:
+            probabilities = predictor.predict_proba_multi(test_features)
+        evaluation = evaluate_models(
+            prepared,
+            selected_model=selected,
+            primary_metric=metric,
+            predictions=predictions,
+            probabilities=probabilities,
+        )
+        return save_training_result(output_directory, evaluation, validation_board)
+    except EvaluationError:
+        raise
+    except Exception as exc:
+        raise EvaluationError(
+            f"AutoGluon evaluation failed ({type(exc).__name__})."
         ) from exc

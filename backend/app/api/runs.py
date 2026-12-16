@@ -20,10 +20,12 @@ from backend.app.core.config import get_settings
 from backend.app.core.db import get_db, get_session_factory
 from backend.app.pipeline.profiling import DatasetValidationError
 from backend.app.repositories import get_run, list_run_artifacts
+from backend.app.schemas.evaluation import EvaluationRead
 from backend.app.schemas.run import RunRead
 from backend.app.schemas.run_artifact import RunArtifactRead
 from backend.app.schemas.training import TrainingRequest
 from backend.app.services.datasets import create_dataset_run
+from backend.app.services.evaluation import read_evaluation
 from backend.app.services.training import (
     TrainingAlreadyStartedError,
     TrainingDataError,
@@ -113,6 +115,21 @@ def read_run(
     return RunRead.model_validate(run)
 
 
+@router.get("/{run_id}/evaluation", response_model=EvaluationRead)
+def read_run_evaluation(
+    run_id: UUID,
+    session: Annotated[Session, Depends(get_db)],
+) -> EvaluationRead:
+    """Return the latest attempt's final-test results or its evaluation state."""
+    run = get_run(session, run_id)
+    if run is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Run was not found.",
+        )
+    return read_evaluation(run)
+
+
 @router.get("/{run_id}/artifacts", response_model=list[RunArtifactRead])
 def read_run_artifacts(
     run_id: UUID,
@@ -162,6 +179,11 @@ def start_training(
             detail=str(exc),
         ) from exc
 
+    if run.training_config is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Training configuration could not be retrieved.",
+        )
     background_tasks.add_task(
         train_run_background,
         get_session_factory(),

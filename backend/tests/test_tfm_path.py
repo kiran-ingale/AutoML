@@ -19,7 +19,7 @@ class PersistableDummyRegressor(DummyRegressor):
         path.write_text("mock fitted state", encoding="utf-8")
 
 
-def test_tfm_training_persists_model_and_validation_leaderboard(
+def test_tfm_training_persists_model_and_test_leaderboard(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -54,6 +54,8 @@ def test_tfm_training_persists_model_and_validation_leaderboard(
     assert result.best_model == "PersistableDummyClassifier"
     assert result.leaderboard[0]["eval_metric"] == "accuracy"
     assert result.leaderboard[0]["score_test"] == 0.5
+    assert result.evaluation.leaderboard[0].metrics["roc_auc"].value == 0.5
+    assert result.evaluation.positive_class == "yes"
     assert (result.model_path / "predictor.tabpfn_fit").is_file()
     assert result.leaderboard_path.is_file()
 
@@ -118,4 +120,7 @@ def test_tfm_regression_returns_higher_is_better_rmse_score(
 
     assert result.best_model == "PersistableDummyRegressor"
     assert result.leaderboard[0]["score_test"] < 0
+    rmse = result.evaluation.leaderboard[0].metrics["root_mean_squared_error"]
+    assert rmse.value == -result.leaderboard[0]["score_test"]
+    assert rmse.direction == "lower"
     assert (result.model_path / "predictor.pkl").is_file()

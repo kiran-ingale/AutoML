@@ -72,10 +72,15 @@ def test_accuracy_defaults_to_gbdt_without_measured_performance_evidence() -> No
 
 def test_speed_priority_uses_validated_scenario_matched_evidence() -> None:
     evidence = {
-        "validated": True, "objective": "end_to_end_latency",
-        "training_rows_min": 0, "training_rows_max": 10_000,
-        "feature_count_min": 0, "feature_count_max": 10,
-        "hardware": "cuda", "path": "tfm", "engine": "tabpfn",
+        "validated": True,
+        "objective": "end_to_end_latency",
+        "training_rows_min": 0,
+        "training_rows_max": 10_000,
+        "feature_count_min": 0,
+        "feature_count_max": 10,
+        "hardware": "cuda",
+        "path": "tfm",
+        "engine": "tabpfn",
         "p95_seconds": 2.5,
     }
     decision = route(
@@ -92,10 +97,15 @@ def test_speed_priority_uses_validated_scenario_matched_evidence() -> None:
 
 def test_speed_priority_does_not_use_unvalidated_evidence() -> None:
     evidence = {
-        "validated": False, "objective": "end_to_end_latency",
-        "training_rows_min": 0, "training_rows_max": 10_000,
-        "feature_count_min": 0, "feature_count_max": 10,
-        "hardware": "cuda", "path": "tfm", "engine": "tabpfn",
+        "validated": False,
+        "objective": "end_to_end_latency",
+        "training_rows_min": 0,
+        "training_rows_max": 10_000,
+        "feature_count_min": 0,
+        "feature_count_max": 10,
+        "hardware": "cuda",
+        "path": "tfm",
+        "engine": "tabpfn",
         "p95_seconds": 2.5,
     }
     decision = route(
@@ -106,6 +116,19 @@ def test_speed_priority_does_not_use_unvalidated_evidence() -> None:
     )
     assert decision.path == "gbdt"
     assert not decision.performance_evidence_used
+    assert decision.selection_basis == "requirements_and_conservative_fallback"
+
+
+def test_speed_priority_without_evidence_records_conservative_fallback() -> None:
+    decision = route(
+        rows=500,
+        capabilities=RouterCapabilities(True, True, False, None, True, True),
+        priority="speed",
+    )
+
+    assert decision.path == "gbdt"
+    assert not decision.performance_evidence_used
+    assert decision.selection_basis == "requirements_and_conservative_fallback"
 
 
 def test_cpu_only_constraint_uses_cpu_limits_even_when_gpu_is_available() -> None:
@@ -140,7 +163,7 @@ def test_large_class_count_excludes_tabpfn_but_keeps_tabicl_candidate() -> None:
 def test_cpu_dataset_above_conservative_tfm_limit_falls_back_to_autogluon() -> None:
     decision = route(
         rows=2_000,
-        capabilities=RouterCapabilities(True, True, False),
+        capabilities=RouterCapabilities(True, True, False, None, True, True),
         priority="accuracy",
     )
 
@@ -163,7 +186,7 @@ def test_explainability_priority_selects_gbdt_and_records_tfm_exclusion() -> Non
 
 
 def test_tfm_override_requires_an_eligible_installed_model() -> None:
-        with pytest.raises(RoutingError, match="no ready TFM is eligible"):
+    with pytest.raises(RoutingError, match="no ready TFM is eligible"):
         route(
             rows=500,
             capabilities=RouterCapabilities(False, False, False),
@@ -172,10 +195,10 @@ def test_tfm_override_requires_an_eligible_installed_model() -> None:
 
 
 def test_tfm_override_cannot_force_a_model_beyond_its_routing_limits() -> None:
-        with pytest.raises(RoutingError, match="no ready TFM is eligible"):
+    with pytest.raises(RoutingError, match="no ready TFM is eligible"):
         route(
             rows=10_000,
-            capabilities=RouterCapabilities(True, True, False),
+            capabilities=RouterCapabilities(True, True, False, None, True, True),
             path_override="tfm",
         )
 
@@ -196,7 +219,7 @@ def test_gbdt_override_is_persistable_even_when_tfm_is_eligible() -> None:
 def test_large_feature_count_falls_back_when_tfms_exceed_supported_ranges() -> None:
     decision = route(
         rows=2_000,
-        capabilities=RouterCapabilities(True, True, True),
+        capabilities=RouterCapabilities(True, True, True, None, True, True),
         feature_count=6_001,
     )
 
@@ -210,7 +233,9 @@ def test_package_presence_is_not_checkpoint_readiness() -> None:
         capabilities=RouterCapabilities(True, True, False),
     )
     assert decision.path == "gbdt"
-    assert any("readiness has not been verified" in reason for reason in decision.exclusions)
+    assert any(
+        "readiness has not been verified" in reason for reason in decision.exclusions
+    )
 
 
 def test_tfm_override_selects_only_a_ready_eligible_tfm() -> None:

@@ -74,6 +74,7 @@ This project is structured to provide:
 │   ├── alembic/
 │   └── tests/
 ├── modules/
+├── research/                 # Papers, benchmarks, experiments, and figures
 ├── .env.example
 ├── alembic.ini
 ├── requirements.txt
@@ -157,7 +158,27 @@ Start training for an uploaded run with `POST /runs/{run_id}/train`:
 }
 ```
 
-The API returns `202 Accepted` with the queued run and its persisted routing decision. `priority` accepts `accuracy`, `speed`, or `explainability`; `hardware_constraint` accepts `auto` or `cpu_only`; and an optional `path_override` can be `gbdt` or `tfm`. Hard dataset, hardware, and model-readiness gates are applied before route selection. Accuracy defaults to AutoGluon unless applicable validated evidence supports a TFM; speed requires scenario-matched measured end-to-end latency evidence, otherwise it also defaults to AutoGluon. An explicit TFM override selects among eligible TFMs by scale policy, without claiming predictive superiority. Package presence alone does not establish checkpoint/license readiness. A TFM can reduce model-search time, but total runtime depends on dataset size, hardware, and checkpoint availability. `time_limit_seconds` is an AutoGluon search budget; TabPFN and TabICL do not expose the same hard fit-time limit. Poll `GET /runs/{run_id}` for status, route rationale/exclusions, preprocessing summary, leaderboard, selected model, and failure details. Retrieve persisted model and leaderboard artifact references with `GET /runs/{run_id}/artifacts`. Training runs as an in-process FastAPI background task, so it is suitable for local development but is not a durable distributed job queue.
+The API returns `202 Accepted` with the queued run and its persisted routing decision. `priority` accepts `accuracy`, `speed`, or `explainability`; `hardware_constraint` accepts `auto` or `cpu_only`; and an optional `path_override` can be `gbdt` or `tfm`. Hard dataset, hardware, and model-readiness gates are applied before route selection. Accuracy defaults to AutoGluon unless applicable validated evidence supports a TFM; speed requires scenario-matched measured end-to-end latency evidence, otherwise it also defaults to AutoGluon. An explicit TFM override selects among eligible TFMs by scale policy, without claiming predictive superiority. Package presence alone does not establish checkpoint/license readiness. A TFM can reduce model-search time, but total runtime depends on dataset size, hardware, and checkpoint availability. `time_limit_seconds` is an AutoGluon search budget; TabPFN and TabICL do not expose the same hard fit-time limit. Poll `GET /runs/{run_id}` for status, route rationale/exclusions, preprocessing summary, leaderboard, selected model, and failure details. Retrieve persisted model, leaderboard, and evaluation artifact references with `GET /runs/{run_id}/artifacts`. Training runs as an in-process FastAPI background task, so it is suitable for local development but is not a durable distributed job queue.
+
+### Inspect final evaluation results
+
+Use `GET /runs/{run_id}/evaluation` after starting training. The response describes the current attempt. An unknown run returns HTTP 404.
+
+| Status | Meaning |
+|---|---|
+| `pending` | An attempt is queued or running. |
+| `completed` | Read `evaluation.result` for the leaderboard, baseline, evaluation split, and selected model. |
+| `failed` | The attempt failed. See `detail` and the run's `error_stage`. |
+| `unavailable` | Training has not started, the run predates evaluation, or its artifact is missing or invalid. |
+
+For new runs, `test_size` reserves an outer test set (default 20%). AutoGluon tunes and selects within the remaining data. The selected model is fixed before any final scores are computed. The preprocessing field `validation_rows` counts the outer holdout for compatibility. Check `holdout_role` to distinguish new final tests from historical validation runs.
+
+- `evaluation.result.split` records the split method, seed, fraction, counts and a SHA-256 fingerprint of the ordered training and test row indices in this run's CSV.
+- `leaderboard` ranks models on the same final test rows by `primary_metric`. Equal scores share rank. A missing primary score has a null rank. The selected model is flagged independently of test rank.
+- Each metric includes a value, direction, and unit. Errors and log loss are positive magnitudes or zero. The existing run leaderboard and CSV retain higher-is-better signed `score_test` values. AutoGluon `score_val` comes from internal validation.
+- Classification reports accuracy, precision, recall, F1, ROC AUC and log loss. Binary metrics use the second sorted training class as positive. Multiclass precision, recall and F1 use macro averages, with undefined per-class values counted as zero and flagged. Multiclass AUC is macro one-vs-rest. The classification baseline predicts the most frequent training class and uses training frequencies for probabilities.
+- Regression reports RMSE, MAE and R-squared against a training-mean baseline. Undefined metrics and unavailable probability scores return null with a warning.
+- Each completed attempt stores `evaluation.json` alongside its model and leaderboard. Older runs retain their original scores. Start a new run to obtain a final-test evaluation.
 
 ## Typical Workflow
 
@@ -191,8 +212,18 @@ This project does not currently declare a license. Add a license file if you pla
 
 ## Status
 
-Backend foundation, PostgreSQL persistence, CSV upload/profiling, reproducible train/validation preprocessing, rule-based AutoGluon/TabPFN/TabICL routing, and path-specific training orchestration are implemented. Router and training behavior is covered by unit and mocked integration tests. A real TFM smoke run still requires accessible model weights and any required license acceptance. Explainability, the frontend, durable distributed job execution, end-to-end testing, and deployment remain future work.
+Backend foundation, PostgreSQL persistence, CSV upload/profiling, reproducible preprocessing, rule-based AutoGluon/TabPFN/TabICL routing, training, and final-test evaluation are implemented. Router and training behavior is covered by unit and mocked integration tests. A real TFM smoke run still requires accessible model weights and any required license acceptance. Explainability, the frontend, durable distributed job execution, end-to-end testing, and deployment remain future work.
 
-## Kaggle GPU router benchmark
+## Evaluation and remaining modules
 
-The reproducible Kaggle notebook and run instructions are in [`benchmark/README.md`](benchmark/README.md). It runs the router and model paths directly inside Kaggle, records GPU/software metadata and durable raw outputs, and keeps AutoGluon as a CPU-only baseline. The benchmark has **not yet been run**; there are no measured Kaggle results. Dataset licenses and exact TFM checkpoint terms must be verified before the first run. `time_limit_seconds` is not a hard fit timeout for TabPFN or TabICL.
+- Module 08 is implemented. It covers model evaluation, metrics, leaderboards, and result APIs.
+- Module 09: model explainability, risk diagnostics, and audit reporting.
+- Module 10: frontend workflow.
+- Module 11: testing and hardening.
+- Module 12: deployment and release.
+
+Module 08 runs independently of SHAP and MATLAB. Detailed checklists are in `modules/`; the broader roadmap is in `IMPLEMENTATION_PLAN.md`.
+
+## Research and benchmarks
+
+Research materials are kept in [`research/`](research/README.md), separately from the application. This includes manuscripts and revisions, figures and rendered reviews, synthetic-router experiments, Kaggle notebooks, benchmark scripts, and saved evidence. Benchmark instructions are in [`research/benchmark/README.md`](research/benchmark/README.md). The application code, implementation modules, configuration, and project plans remain at the repository root.
