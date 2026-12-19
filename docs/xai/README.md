@@ -1,0 +1,51 @@
+# XAI on the xai branch
+
+## Run a first example
+From the repository root in PowerShell, with the project dependencies installed, run
+
+    .\.venv\Scripts\python.exe -m backend.app.pipeline.xai.demo
+
+Open the printed audit.html path. The demo trains a small XGBoost classifier on synthetic data, scores it through the existing evaluation function and writes an evaluation plus a separate report bundle in the Windows temporary directory. It does not call the router, API or a database. The temp directory may be cleared by Windows.
+
+## How to read an explanation
+
+1. Check the selected model, attempt, primary metric, warnings and baseline. A baseline classifier is a separate comparison model. It is different from the TreeSHAP baseline.
+2. For each class margin or regression output, add the row's signed contributions to its TreeSHAP baseline. The result should equal the raw output. For example, a baseline of 0.2 plus contributions of 0.5 and -0.1 gives 0.6. For a binary logistic model, probability = 1 / (1 + exp(-0.6)), about 0.646. Contributions are in margin units, not percentage points. For multiclass, apply softmax to all reconstructed margins together.
+3. Global importance is the mean of absolute contributions over sampled rows. When several columns represent one original feature, sum their signed contributions for each row before taking absolute values. Large importance alone does not establish causality.
+4. Read group loss as error rate for classification or mean absolute error for regression. Compare group loss to the overall final-test loss. The default review threshold is 0.10 absolute error rate or 10% of overall MAE. Weak segments flag larger losses. Fairness screening flags gaps in either direction. These descriptive thresholds are configurable, without statistical significance claims. Group labels are included only for explicitly requested columns with enough observations. Use approved categories only. No protected attribute is inferred.
+5. The class report compares training counts with final-test class support and recall. Duplicate screening compares the test rows to a sampled training reference, so it may miss repeats. Target matches and high numeric correlations are prompts for review. The final test should never be reused for tuning.
+
+## Call from Python after evaluation has been saved
+
+    from backend.app.pipeline.xai.runner import run_audit
+    from backend.app.pipeline.xai.contracts import Options
+
+    folder = run_audit(
+        evaluation_path, prepared, model=predictor,
+        profile=profile_dict, route=route_dict,
+        options=Options(sample=500, background=100, local=10,
+                        segments=["region"], protected=[], minimum_group=20),
+    )
+
+Supply the original PreparedDataset, current attempt's evaluation.json, and a trusted fitted predictor from that same attempt. Use JSON-compatible summaries stripped of secrets for profile and route, including rationale and exclusions. Omit optional fields if unavailable. The runner checks the split hash, class order and selected metrics. These checks cannot prove dataset contents or model identity by themselves. Never load unknown pickle files. Call separately after training commits. A malformed evaluation file or filesystem failure can raise an exception to the caller. Keep this separate from the run status transaction.
+
+The runner writes xai/<unique id>/ beside evaluation.json. Read explanation.json with Audit.model_validate_json. The status describes the explanation only. Review limitations for missing diagnostics. The two report formats are audit.md and audit.html. manifest.json contains SHA-256 checksums of the three files. Reports include row indices, feature names, group labels and supplied context. Keep them private. API registration and access control belong to the backend owner.
+
+TreeSHAP is computed by the fitted library using its native contribution API. Reference rows are used only for duplicate checks. Native tree path counts determine the explanation baseline. The test sample is uniform without replacement. The seed comes from Module 08. Direct estimators must use original named DataFrame inputs and their class name as selected_model. AutoGluon uses its own transformation and wrapper preprocessing. If internal names change, provide a verified ordered Options(feature_map={...}) mapping from each resulting column to one raw feature. Never guess a mapping from text prefixes. Unverified feature orders, mixed transformations, unsupported models, stacked or weighted predictors and multi-child bags must not be presented as explained ensembles. The AutoGluon trainer interface is version sensitive. Recheck after upgrades.
+
+## Reproduce the tests
+In a fresh PowerShell terminal from the repository root
+
+    $env:DATABASE_URL = 'sqlite+pysqlite:///:memory:'
+    .\.venv\Scripts\python.exe -m pytest backend/tests -q
+
+This uses a process-local database setting. Close the terminal after testing. Real model tests use small synthetic data. MATLAB unavailable-state tests are simulations only.
+
+## Handoff to the MATLAB laptop
+Use a trusted checkout containing the XAI files and create a new Python environment there. Do not copy .venv, private datasets, credentials, license files or model weights. Start with synthetic data. Confirm permission to use the installation and any required model licenses.
+
+1. In MATLAB record the release with version, check installed products with ver and verify license availability with license('test','MATLAB'). Confirm actual startup and permitted use. Do not share license numbers.
+2. Check the release's supported Python versions before creating the environment. Install project requirements and the matching MATLAB Engine on that computer. Confirm the same interpreter imports tabpfn, tabicl and matlab.engine.
+3. From that interpreter start the engine with eng = matlab.engine.start_matlab(), check eng.sqrt(81.0) returns 9.0 and record eng.version(). Always call eng.quit() in a finally block. Test a small matrix round trip.
+4. Verify accessible model weights, reload both fitted models and compare predictions against their original outputs. Agree the MATLAB explanation method before implementation. A candidate is MATLAB-controlled permutation loss for global importance and local feature sensitivity. These are separate quantities from additive TreeSHAP values.
+5. Implement and test the MATLAB adapter only after these gates. Record engine and MATLAB versions, method, sample identities, class order, runtime and limitations. Test unavailable licenses and engine shutdown. Until then both TFM engines explicitly return unavailable, even if MATLAB is installed. Python SHAP is never used for TFM explanations.

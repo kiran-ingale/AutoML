@@ -1,0 +1,4 @@
+-r requirements.txt
+# Explicit dependencies for static XAI charts and image validation.
+matplotlib>=3.8
+pillow>=10

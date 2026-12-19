@@ -1,0 +1,74 @@
+[
+  {
+    "dataset_model": "breast_cancer_catboost",
+    "files_verified": 11,
+    "evaluation_verified": true,
+    "images_verified": 7,
+    "max_local_residual": 3.552713678800501e-15,
+    "browser_layout": "pending - local file URL blocked by browser security policy"
+  },
+  {
+    "dataset_model": "breast_cancer_lightgbm",
+    "files_verified": 11,
+    "evaluation_verified": true,
+    "images_verified": 7,
+    "max_local_residual": 2.220446049250313e-15,
+    "browser_layout": "pending - local file URL blocked by browser security policy"
+  },
+  {
+    "dataset_model": "breast_cancer_xgboost",
+    "files_verified": 11,
+    "evaluation_verified": true,
+    "images_verified": 7,
+    "max_local_residual": 1.6940757632255554e-06,
+    "browser_layout": "pending - local file URL blocked by browser security policy"
+  },
+  {
+    "dataset_model": "diabetes_catboost",
+    "files_verified": 11,
+    "evaluation_verified": true,
+    "images_verified": 7,
+    "max_local_residual": 5.684341886080802e-14,
+    "browser_layout": "pending - local file URL blocked by browser security policy"
+  },
+  {
+    "dataset_model": "diabetes_lightgbm",
+    "files_verified": 11,
+    "evaluation_verified": true,
+    "images_verified": 7,
+    "max_local_residual": 1.7053025658242404e-13,
+    "browser_layout": "pending - local file URL blocked by browser security policy"
+  },
+  {
+    "dataset_model": "diabetes_xgboost",
+    "files_verified": 11,
+    "evaluation_verified": true,
+    "images_verified": 7,
+    "max_local_residual": 8.237361907958984e-05,
+    "browser_layout": "pending - local file URL blocked by browser security policy"
+  },
+  {
+    "dataset_model": "iris_catboost",
+    "files_verified": 23,
+    "evaluation_verified": true,
+    "images_verified": 19,
+    "max_local_residual": 2.6645352591003757e-15,
+    "browser_layout": "pending - local file URL blocked by browser security policy"
+  },
+  {
+    "dataset_model": "iris_lightgbm",
+    "files_verified": 23,
+    "evaluation_verified": true,
+    "images_verified": 19,
+    "max_local_residual": 3.552713678800501e-15,
+    "browser_layout": "pending - local file URL blocked by browser security policy"
+  },
+  {
+    "dataset_model": "iris_xgboost",
+    "files_verified": 23,
+    "evaluation_verified": true,
+    "images_verified": 19,
+    "max_local_residual": 6.631016731262207e-07,
+    "browser_layout": "pending - local file URL blocked by browser security policy"
+  }
+]
