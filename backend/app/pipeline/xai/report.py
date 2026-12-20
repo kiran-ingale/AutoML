@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from .contracts import Audit
 from .report_language import class_name, individual_explanation, overview, warnings
 
 STYLE = """
@@ -35,6 +36,9 @@ img{max-height:220mm;object-fit:contain}
 def persist(
     parent, a, ev, summary, profile, route, features=None, target=None, plots=False
 ):
+    # Revalidate even if a caller modified the contract after construction.
+    a = Audit.model_validate(a.model_dump())
+    a.check_evaluation_labels(ev.result.class_labels)
     root = parent / "xai"
     root.mkdir(exist_ok=True)
     dest = root / uuid4().hex

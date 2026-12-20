@@ -1,7 +1,13 @@
-from typing import Literal
+import math
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
+
+RowId = Annotated[int, Field(strict=True, ge=-(2**63), lt=2**63)]
+Magnitude = Annotated[FiniteFloat, Field(ge=0)]
+ABS_TOL = 1e-4
+REL_TOL = 1e-5
 
 
 class Contract(BaseModel):
@@ -24,22 +30,44 @@ class Options(Contract):
     protected: list[str] = Field(default_factory=list, max_length=20)
     minimum_group: int = Field(default=20, ge=2)
     gap: float = Field(default=0.1, gt=0, le=1)
-    # Explicit transformed column -> raw feature, in model input order.
-    feature_map: dict[str, str] = {}
+    # An optional assertion against the fitted mapping, never a renaming rule.
+    feature_map: dict[str, str] | None = None
 
 
 class Local(Contract):
-    row_index: int
+    row_index: RowId
     baseline: FiniteFloat
     output: FiniteFloat
-    contributions: dict[str, FiniteFloat]
+    contributions: dict[str, FiniteFloat] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def check_sum(self):
+        reconstructed = math.fsum([self.baseline, *self.contributions.values()])
+        if abs(reconstructed - self.output) > ABS_TOL + REL_TOL * abs(self.output):
+            raise ValueError("Local contributions do not reconstruct the raw score")
+        return self
 
 
 class Output(Contract):
     label: str
-    importance: dict[str, FiniteFloat]
+    importance: dict[str, Magnitude] = Field(min_length=1)
     examples: list[Local]
-    max_residual: FiniteFloat
+    max_residual: Magnitude
+
+    @model_validator(mode="after")
+    def check_examples(self):
+        if any(
+            row.contributions.keys() != self.importance.keys() for row in self.examples
+        ):
+            raise ValueError("Local and global feature names differ")
+        return self
+
+
+class TreeSpec(Contract):
+    library: Literal["xgboost", "lightgbm", "catboost"]
+    booster: str = Field(min_length=1)
+    objective: str = Field(min_length=1)
+    link: Literal["identity", "sigmoid", "softmax"]
 
 
 class Finding(Contract):
@@ -69,7 +97,7 @@ class Provenance(Contract):
 
 
 class Audit(Contract):
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1, 2] = 2
     run_id: UUID
     attempt_id: UUID
     model: str
@@ -84,12 +112,89 @@ class Audit(Contract):
     evaluation_sha256: str
     options: Options
     seed: int
-    training_reference_indices: list[int] = []
-    explained_indices: list[int] = []
+    training_reference_indices: list[RowId] = []
+    explained_indices: list[RowId] = []
     feature_map: dict[str, str] = {}
+    mapping_source: Literal["identity", "autogluon", "sklearn"] | None = None
+    tree_spec: TreeSpec | None = None
+    class_labels: list[str] | None = None
     implementation: str = ""
     scale: str = ""
     outputs: list[Output] = []
     findings: list[Finding] = []
     limitations: list[str] = []
     provenance: Provenance = Field(default_factory=Provenance)
+
+    def check_evaluation_labels(self, labels):
+        """Compare saved output identities to the evaluation's ordered labels."""
+        if self.status != "completed":
+            return
+        expected = None if labels is None else list(map(str, labels))
+        if self.schema_version == 2 and self.class_labels != expected:
+            raise ValueError("Explanation classes differ from evaluation")
+        titles = [output.label for output in self.outputs]
+        if expected is None:
+            expected = ["prediction"]
+        elif len(expected) == 2 and len(titles) == 1:
+            expected = expected[1:]
+        if titles != expected:
+            raise ValueError("Explanation outputs differ from evaluation")
+
+    @model_validator(mode="after")
+    def check_result(self):
+        train, test = self.training_reference_indices, self.explained_indices
+        if len(train) > self.options.background or len(test) > self.options.sample:
+            raise ValueError("Sample exceeds the configured row limit")
+        if len(set(train + test)) != len(train) + len(test):
+            raise ValueError("Repeated or overlapping row IDs")
+        if self.status != "completed":
+            if self.outputs or not self.reason.strip():
+                raise ValueError("Incomplete results need a reason and no outputs")
+            return self
+        if self.method != "TreeSHAP" or self.reason or not test or not self.outputs:
+            raise ValueError("Invalid completed explanation")
+        if not self.feature_map or not self.implementation or not self.scale:
+            raise ValueError("Missing explanation metadata")
+        titles = [output.label for output in self.outputs]
+        if len(set(titles)) != len(titles) or len(titles) > self.options.max_outputs:
+            raise ValueError("Invalid output labels or count")
+        if self.schema_version == 2:
+            spec = self.tree_spec
+            if not spec or not self.mapping_source:
+                raise ValueError("Missing fitted model or mapping information")
+            if self.engine not in (spec.library, "autogluon.tabular"):
+                raise ValueError("Inconsistent model library")
+            if (self.engine == "autogluon.tabular") != (
+                self.mapping_source == "autogluon"
+            ):
+                raise ValueError("Mapping source and engine differ")
+            if not self.implementation.startswith(spec.library + "."):
+                raise ValueError("Tree implementation differs from fitted library")
+            labels = self.class_labels
+            if spec.link == "identity":
+                if labels is not None or titles != ["prediction"]:
+                    raise ValueError("Invalid regression outputs")
+            elif (
+                not labels
+                or len(labels) < 2
+                or len(set(labels)) != len(labels)
+                or len(labels) > self.options.max_outputs
+                or (spec.link == "sigmoid" and len(labels) != 2)
+                or titles != (labels[1:] if spec.link == "sigmoid" else labels)
+            ):
+                raise ValueError("Class labels and outputs differ")
+            if self.mapping_source == "identity" and any(
+                k != v for k, v in self.feature_map.items()
+            ):
+                raise ValueError("Raw features cannot be reassigned")
+            claimed = self.options.feature_map
+            if claimed is not None and list(claimed.items()) != list(
+                self.feature_map.items()
+            ):
+                raise ValueError("Fitted mapping differs from requested mapping")
+        for output in self.outputs:
+            if set(self.feature_map.values()) != output.importance.keys():
+                raise ValueError("Mapping and global features differ")
+            if [row.row_index for row in output.examples] != test[: self.options.local]:
+                raise ValueError("Local rows differ from analyzed sample")
+        return self

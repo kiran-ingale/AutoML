@@ -7,16 +7,18 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from backend.app.pipeline.evaluation import evaluate_models
 from backend.app.pipeline.preprocessing import PreparedDataset
 from backend.app.schemas.evaluation import EvaluationArtifact
 
+from .capabilities import Unsupported
 from .contracts import Audit, Options, SourceReference
 from .diagnostics import diagnose
 from .provenance import record
 from .report import persist
-from .trees import Unsupported, explain
+from .trees import explain
 
 
 def versions():
@@ -42,12 +44,23 @@ def versions():
     return result
 
 
+class AlignmentError(ValueError):
+    """An input mismatch with a safe, user-facing description."""
+
+
 def verify(a, p, r):
     train, test = p.X_train_raw, p.X_validation_raw
     digest = hashlib.sha256()
     for X, y in [(train, p.y_train), (test, p.y_validation)]:
+        for index in (X.index, y.index):
+            if (
+                not pd.api.types.is_integer_dtype(index.dtype)
+                or index.hasnans
+                or (len(index) and int(index.max()) >= 2**63)
+            ):
+                raise Unsupported("Row IDs must be signed 64-bit compatible integers")
         if not X.index.equals(y.index) or not X.index.is_unique:
-            raise ValueError("Unaligned rows")
+            raise AlignmentError("Missing, repeated or misaligned row IDs")
         digest.update(len(y).to_bytes(8, "little"))
         digest.update(np.asarray(y.index, dtype="<i8").tobytes())
     if (
@@ -58,11 +71,53 @@ def verify(a, p, r):
         or p.summary.holdout_role != "final_test"
         or p.summary.target_column != r.target_column
         or p.summary.task_type != r.task_type
+        or p.summary.random_state != r.split.random_state
+        or p.summary.split_method != r.split.method
+        or p.summary.test_size != r.split.test_size
         or r.target_column in train
         or not train.columns.equals(test.columns)
         or not train.columns.is_unique
     ):
-        raise ValueError("Partition or feature mismatch")
+        raise AlignmentError("Partition or feature mismatch")
+    if r.task_type == "classification":
+        labels = r.class_labels
+        if not labels or len(labels) < 2 or len(set(labels)) != len(labels):
+            raise AlignmentError("Missing or repeated evaluation classes")
+        if r.positive_class != (
+            labels[1] if len(labels) == 2 else None
+        ) or r.averaging != ("binary" if len(labels) == 2 else "macro"):
+            raise AlignmentError("Inconsistent positive class or averaging method")
+    elif any(v is not None for v in (r.class_labels, r.averaging, r.positive_class)):
+        raise AlignmentError("Regression evaluation includes classification metadata")
+
+
+def aligned_values(values, index, labels=None):
+    """Preserve pandas labels until row and class order have been checked."""
+    if isinstance(values, (pd.Series, pd.DataFrame)) and (
+        not values.index.equals(index) or values.index.dtype != index.dtype
+    ):
+        raise AlignmentError("Prediction row IDs or order differ from the test data")
+    data = np.asarray(values)
+    n = len(index)
+    if labels is None:
+        if data.shape not in {(n,), (n, 1)}:
+            raise AlignmentError("Expected one prediction per test row")
+        return data.reshape(n)
+    if isinstance(values, pd.DataFrame) and list(values.columns) != labels:
+        raise AlignmentError(
+            "Probability columns differ from the evaluation class order"
+        )
+    if data.shape != (n, len(labels)):
+        raise AlignmentError("Expected a probability for each test row and class")
+    data = data.astype(float)
+    if (
+        not np.isfinite(data).all()
+        or (data < 0).any()
+        or (data > 1).any()
+        or not np.allclose(data.sum(axis=1), 1, atol=1e-6, rtol=1e-5)
+    ):
+        raise AlignmentError("Invalid probability values or row totals")
+    return data
 
 
 def predictions(a, p, r, model):
@@ -72,13 +127,17 @@ def predictions(a, p, r, model):
         raise ValueError("Unexpected model")
     if not auto and type(model).__name__ != a.model:
         raise ValueError("Unexpected model")
-    pred = np.asarray(model.predict(X)).reshape(-1)
+    if not auto and a.method == "TreeSHAP" and type(model).__name__ == "Booster":
+        raise Unsupported(
+            "Direct native Booster requires a verified prediction adapter"
+        )
+    pred = aligned_values(model.predict(X), X.index)
     prob = None
     if r.class_labels is not None:
         classes = list(model.class_labels if auto else model.classes_)
         if classes != r.class_labels:
             raise Unsupported("Class order differs from evaluation")
-        prob = np.asarray(model.predict_proba(X))
+        prob = aligned_values(model.predict_proba(X), X.index, r.class_labels)
     check = evaluate_models(
         p,
         selected_model=a.model,
@@ -87,6 +146,8 @@ def predictions(a, p, r, model):
         probabilities=None if prob is None else {a.model: prob},
         probability_classes=r.class_labels,
     )
+    if check.class_labels != r.class_labels:
+        raise AlignmentError("Training labels differ from evaluation")
     original = next(entry for entry in r.leaderboard if entry.selected)
     for key, metric in original.metrics.items():
         v = check.leaderboard[0].metrics[key].value
@@ -131,6 +192,7 @@ def run_audit(
         model=r.selected_model,
         engine=ev.engine,
         method=method,
+        reason="Explanation pending.",
         versions=versions(),
         seed=r.split.random_state,
         options=opts,
@@ -195,6 +257,9 @@ def run_audit(
             except Unsupported as exc:
                 a.status = "unsupported"
                 a.reason = str(exc)
+            except AlignmentError as exc:
+                a.status = "failed"
+                a.reason = str(exc)
             except ImportError:
                 a.status = "unavailable"
                 a.reason = "Missing optional prediction dependency."
@@ -223,10 +288,6 @@ def run_audit(
                 len(test), min(opts.sample, len(test)), replace=False
             )
             X = test.iloc[positions]
-            a.explained_indices = X.index.tolist()
-            a.limitations.append(
-                "Native TreeSHAP uses fitted tree path counts. Training reference rows are for duplicate screening only. Uniform samples can miss rare groups."
-            )
             explain(
                 a,
                 model,
@@ -234,14 +295,26 @@ def run_audit(
                 (prob if prob is not None else pred)[positions],
                 r.class_labels,
             )
+            a.limitations.append(
+                "Native TreeSHAP uses fitted tree path counts. Training reference rows are for duplicate screening only. Uniform samples can miss rare groups."
+            )
+            # Recheck the assembled result while failures can still be isolated.
+            a = Audit.model_validate(a.model_dump())
+            a.check_evaluation_labels(r.class_labels)
     except Unsupported as exc:
         a.status = "unsupported"
         a.reason = str(exc)
     except ImportError:
         a.reason = "Missing optional model dependency."
+    except AlignmentError as exc:
+        a.status = "failed"
+        a.reason = str(exc)
     except Exception as exc:  # noqa: BLE001 - isolate optional diagnostics and predictor failures
         a.status = "failed"
         a.reason = f"Input verification or explanation failed ({type(exc).__name__})."
+    if a.status != "completed":
+        a.outputs = []
+        a.explained_indices = []
     return persist(
         path.parent,
         a,

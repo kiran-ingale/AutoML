@@ -64,6 +64,7 @@ def verify_bundle(folder):
     if hashlib.sha256(source).hexdigest() != audit.evaluation_sha256:
         raise ValueError("Evaluation checksum mismatch")
     ev = EvaluationArtifact.model_validate_json(source)
+    audit.check_evaluation_labels(ev.result.class_labels)
     if (ev.run_id, ev.attempt_id, ev.result.selected_model) != (
         audit.run_id,
         audit.attempt_id,

@@ -181,15 +181,11 @@ def test_grouping_and_report(tmp_path):
     original = read(run_audit(file, p, model=model))
     opts = Options(feature_map={"a": "a", "b": "a", "c": "c", "group": "group"})
     folder = run_audit(file, p, model=model, options=opts)
-    grouped = read(folder)
-    assert grouped.explained_indices == original.explained_indices
-    assert grouped.evaluation_sha256 == hashlib.sha256(file.read_bytes()).hexdigest()
-    for before, after in zip(
-        original.outputs[0].examples, grouped.outputs[0].examples, strict=True
-    ):
-        assert after.contributions["a"] == pytest.approx(
-            before.contributions["a"] + before.contributions["b"], abs=1e-6
-        )
+    rejected = read(folder)
+    assert original.status == "completed"
+    assert rejected.status == "unsupported" and not rejected.outputs
+    assert "mapping" in rejected.reason
+    assert rejected.evaluation_sha256 == hashlib.sha256(file.read_bytes()).hexdigest()
     ev = EvaluationArtifact.model_validate_json(file.read_bytes())
     for name in ["audit.md", "audit.html"]:
         body = (folder / name).read_text(encoding="utf-8")
