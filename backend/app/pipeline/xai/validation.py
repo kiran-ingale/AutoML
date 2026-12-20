@@ -129,6 +129,7 @@ def validate_dataset(root, name, engine="xgboost"):
         model=model,
         plots=True,
         options=Options(
+            individual_examples="include",
             sample=len(X),
             local=len(X),
             segments=groups,

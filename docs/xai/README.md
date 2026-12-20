@@ -49,3 +49,11 @@ Use a trusted checkout containing the XAI files and create a new Python environm
 3. From that interpreter start the engine with eng = matlab.engine.start_matlab(), check eng.sqrt(81.0) returns 9.0 and record eng.version(). Always call eng.quit() in a finally block. Test a small matrix round trip.
 4. Verify accessible model weights, reload both fitted models and compare predictions against their original outputs. Agree the MATLAB explanation method before implementation. A candidate is MATLAB-controlled permutation loss for global importance and local feature sensitivity. These are separate quantities from additive TreeSHAP values.
 5. Implement and test the MATLAB adapter only after these gates. Record engine and MATLAB versions, method, sample identities, class order, runtime and limitations. Test unavailable licenses and engine shutdown. Until then both TFM engines explicitly return unavailable, even if MATLAB is installed. Python SHAP is never used for TFM explanations.
+
+## Plain English and printable reports
+
+New bundles also contain audit-print.html. The screen report links to it. Read readable-reports.md for warning presentation, user preferences and printing instructions.
+
+Options(individual_examples="ask") is the default. The caller should ask the reader for a preference. Use include to display individual examples or exclude to omit them. This does not redact saved local contributions from explanation.json; use local=0 when those contributions should not be saved.
+
+The report uses optional profile["purpose"] and profile["class_names"] descriptions. Without them, it states what information is missing. It does not infer dataset meaning or approve model suitability.

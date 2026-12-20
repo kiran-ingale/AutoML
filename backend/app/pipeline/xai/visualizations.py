@@ -58,7 +58,12 @@ def render(folder, audit, features=None, target=None):
             )
             ax.axvline(0, color="grey", linewidth=1)
             save(fig, f"beeswarm_{k}.png")
-            for i, row in enumerate(rows[:3]):
+            displayed = (
+                rows[: min(3, audit.options.report_examples)]
+                if audit.options.individual_examples == "include"
+                else []
+            )
+            for i, row in enumerate(displayed):
                 names = list(row.contributions)
                 contributions = np.array(list(row.contributions.values()))
                 start = row.baseline + np.r_[0, contributions.cumsum()[:-1]]

@@ -147,7 +147,12 @@ def test_limits_preserve_evaluation(fitted, options):
 
 def test_local_report_is_bounded(fitted):
     p, m, path = fitted
-    folder = run_audit(path, p, model=m, options=Options(local=15, report_examples=2))
+    folder = run_audit(
+        path,
+        p,
+        model=m,
+        options=Options(local=15, report_examples=2, individual_examples="include"),
+    )
     a = read(folder)
     assert len(a.outputs[0].examples) == 15
     assert "Showing 2 local examples" in (folder / "audit.html").read_text()

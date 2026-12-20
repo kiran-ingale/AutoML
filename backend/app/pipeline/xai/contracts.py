@@ -19,6 +19,7 @@ class Options(Contract):
     max_outputs: int = Field(default=20, gt=0)
     plot_outputs: int = Field(default=3, ge=0, le=20)
     report_examples: int = Field(default=3, ge=0, le=20)
+    individual_examples: Literal["ask", "include", "exclude"] = "ask"
     segments: list[str] = Field(default_factory=list, max_length=20)
     protected: list[str] = Field(default_factory=list, max_length=20)
     minimum_group: int = Field(default=20, ge=2)

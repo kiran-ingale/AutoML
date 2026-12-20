@@ -53,6 +53,10 @@ def verify_bundle(folder):
     images.feed((folder / "audit.html").read_text(encoding="utf-8"))
     markdown = (folder / "audit.md").read_text(encoding="utf-8")
     references = images.paths + re.findall(r"!\[[^\]]*\]\(([^)]+)\)", markdown)
+    if (folder / "audit-print.html").exists():
+        printed = ImageReferences()
+        printed.feed((folder / "audit-print.html").read_text(encoding="utf-8"))
+        references.extend(printed.paths)
     if any(name not in manifest for name in references):
         raise ValueError("Report references an unlisted or missing image")
     evaluation = folder.parent.parent / "evaluation.json"
@@ -66,7 +70,10 @@ def verify_bundle(folder):
         audit.model,
     ):
         raise ValueError("Report identity mismatch")
-    for name in ["audit.md", "audit.html"]:
+    reports = ["audit.md", "audit.html"]
+    if (folder / "audit-print.html").exists():
+        reports.append("audit-print.html")
+    for name in reports:
         body = (folder / name).read_text(encoding="utf-8")
         if str(audit.attempt_id) not in body:
             raise ValueError("Report missing attempt identity")
