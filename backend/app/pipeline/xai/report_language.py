@@ -110,7 +110,17 @@ def warnings(audit, result):
                 ],
             )
         )
-    if audit.provenance.source_status != "artifacts_verified":
+    if audit.provenance.source_status == "mismatch":
+        items.append(
+            (
+                "The supplied evidence does not match this run",
+                audit.provenance.detail,
+                [
+                    "Check the run and attempt with the training owner before using this explanation."
+                ],
+            )
+        )
+    elif audit.provenance.source_status != "artifacts_verified":
         items.append(
             (
                 "Original sources have not been fully verified",

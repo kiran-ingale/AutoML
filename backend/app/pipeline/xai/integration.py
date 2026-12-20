@@ -26,7 +26,7 @@ def audit_csv(
     path = Path(evaluation_path)
     ev = EvaluationArtifact.model_validate_json(path.read_bytes())
     result = ev.result
-    frame = pd.read_csv(csv_path)
+    frame = pd.read_csv(csv_path, low_memory=False)
     prepared = prepare_dataset(
         frame,
         target_column=result.target_column,

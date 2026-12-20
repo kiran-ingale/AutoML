@@ -21,22 +21,20 @@ Use the exact data types and categorical preparation used for training. If CSV r
 
 ## Stronger source identity
 
-The training owner can record a SourceReference at training time.
+For verified mode the training owner should capture a full reference once the original model and evaluation are saved. Use a separate trusted location outside the model directory. See the [walkthrough](phase-2.md).
 
-    from backend.app.pipeline.xai.contracts import SourceReference
-    from backend.app.pipeline.xai.provenance import data_fingerprint, artifact_fingerprint
+    from backend.app.pipeline.xai.runner import capture_reference
 
-    reference = SourceReference(
-        run_id=run_id, attempt_id=attempt_id,
-        data_sha256=data_fingerprint(prepared),
-        model_sha256=artifact_fingerprint(saved_model_path),
+    reference = capture_reference(
+        evaluation_path, prepared, model=fitted_predictor,
+        model_artifact=saved_model_path,
     )
 
 Persist that reference alongside the training attempt before XAI. Later pass it as source_reference=reference to run_audit or audit_csv. Reference values computed retrospectively from supplied inputs cannot establish their original training identity.
 
 Fingerprints include ordered features, data types, row indices, targets and partition values, plus model artifact names and bytes. Directory artifacts are streamed in deterministic path order. Symlinks and empty directories are rejected. These are functional fingerprints, not signed authenticity proofs. Keep library versions fixed for reproducibility.
 
-The result separately reports source_status and predictor_identity. artifacts_verified means the dataset and disk model artifact match trusted supplied references. In-memory predictor identity remains unverified. The caller is responsible for loading that artifact and supplying the correct fitted object. Without trusted references the result says unverified rather than claiming original-source identity.
+The result separately reports source_status and predictor_identity. artifacts_verified means the dataset and disk model artifact match the supplied references. learner_and_predictions_matched also requires matching fitted learner state, processing summary, evaluation bytes and ordered predictions. Older two-fingerprint references work in exploratory mode only. The caller is responsible for loading the trusted artifact.
 
 ## Failure behavior
 

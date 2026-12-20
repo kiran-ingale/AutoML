@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
 RowId = Annotated[int, Field(strict=True, ge=-(2**63), lt=2**63)]
 Magnitude = Annotated[FiniteFloat, Field(ge=0)]
+Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 ABS_TOL = 1e-4
 REL_TOL = 1e-5
 
@@ -15,6 +16,7 @@ class Contract(BaseModel):
 
 
 class Options(Contract):
+    verification_mode: Literal["exploratory", "verified"] = "exploratory"
     background: int = Field(default=100, gt=0, le=2000)
     sample: int = Field(default=500, gt=0, le=2000)
     local: int = Field(default=10, ge=0, le=500)
@@ -82,22 +84,34 @@ class SourceReference(Contract):
 
     run_id: UUID
     attempt_id: UUID
-    data_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-    model_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    data_sha256: Digest
+    model_sha256: Digest
+    evaluation_sha256: Digest | None = None
+    preprocessing_sha256: Digest | None = None
+    predictions_sha256: Digest | None = None
+    learner_sha256: Digest | None = None
 
 
 class Provenance(Contract):
-    data_sha256: str | None = None
-    model_artifact_sha256: str | None = None
+    data_sha256: Digest | None = None
+    model_artifact_sha256: Digest | None = None
+    preprocessing_sha256: Digest | None = None
+    predictions_sha256: Digest | None = None
+    learner_sha256: Digest | None = None
+    reference: SourceReference | None = None
+    model_parameters: dict[str, str | int | float | bool] = {}
+    metrics_reproduced: bool = False
     source_status: Literal["unverified", "artifacts_verified", "mismatch"] = (
         "unverified"
     )
-    predictor_identity: Literal["unverified"] = "unverified"
+    predictor_identity: Literal["unverified", "learner_and_predictions_matched"] = (
+        "unverified"
+    )
     detail: str = "No trusted training fingerprints supplied."
 
 
 class Audit(Contract):
-    schema_version: Literal[1, 2] = 2
+    schema_version: Literal[1, 2, 3] = 3
     run_id: UUID
     attempt_id: UUID
     model: str
@@ -125,12 +139,33 @@ class Audit(Contract):
     limitations: list[str] = []
     provenance: Provenance = Field(default_factory=Provenance)
 
+    def current_reference(self) -> SourceReference:
+        p = self.provenance
+        if not (
+            p.data_sha256
+            and p.model_artifact_sha256
+            and p.preprocessing_sha256
+            and p.predictions_sha256
+            and p.learner_sha256
+        ):
+            raise ValueError("Incomplete audit evidence")
+        return SourceReference(
+            run_id=self.run_id,
+            attempt_id=self.attempt_id,
+            data_sha256=p.data_sha256,
+            model_sha256=p.model_artifact_sha256,
+            evaluation_sha256=self.evaluation_sha256,
+            preprocessing_sha256=p.preprocessing_sha256,
+            predictions_sha256=p.predictions_sha256,
+            learner_sha256=p.learner_sha256,
+        )
+
     def check_evaluation_labels(self, labels):
         """Compare saved output identities to the evaluation's ordered labels."""
         if self.status != "completed":
             return
         expected = None if labels is None else list(map(str, labels))
-        if self.schema_version == 2 and self.class_labels != expected:
+        if self.schema_version >= 2 and self.class_labels != expected:
             raise ValueError("Explanation classes differ from evaluation")
         titles = [output.label for output in self.outputs]
         if expected is None:
@@ -158,7 +193,21 @@ class Audit(Contract):
         titles = [output.label for output in self.outputs]
         if len(set(titles)) != len(titles) or len(titles) > self.options.max_outputs:
             raise ValueError("Invalid output labels or count")
-        if self.schema_version == 2:
+        if self.schema_version >= 3:
+            p = self.provenance
+            if not p.metrics_reproduced or p.source_status == "mismatch":
+                raise ValueError("Explanation requires consistent evaluation results")
+            require_match = (
+                self.options.verification_mode == "verified"
+                or p.predictor_identity != "unverified"
+            )
+            if require_match and (
+                p.source_status != "artifacts_verified"
+                or p.predictor_identity == "unverified"
+                or p.reference != self.current_reference()
+            ):
+                raise ValueError("Incomplete or inconsistent verified reference")
+        if self.schema_version >= 2:
             spec = self.tree_spec
             if not spec or not self.mapping_source:
                 raise ValueError("Missing fitted model or mapping information")

@@ -1,8 +1,13 @@
+import csv
 import hashlib
 import json
 import re
 from html.parser import HTMLParser
 from pathlib import Path
+
+from .provenance import preprocessing_fingerprint
+from .report import render_reports
+from .report_contracts import ReportContext, score_rows
 
 
 class ImageReferences(HTMLParser):
@@ -15,13 +20,15 @@ class ImageReferences(HTMLParser):
             self.paths.append(dict(attrs).get("src", ""))
 
 
-def verify_bundle(folder):
+def verify_bundle(folder, *, trusted_reference=None):
     """Verify persisted files and report values without loading any model."""
     from backend.app.schemas.evaluation import EvaluationArtifact
 
     from .contracts import Audit
 
     folder = Path(folder)
+    if (folder / "manifest.json").is_symlink():
+        raise ValueError("Invalid manifest path")
     manifest = json.loads((folder / "manifest.json").read_text())
     required = {"explanation.json", "audit.md", "audit.html"}
     if not isinstance(manifest, dict) or not required <= manifest.keys():
@@ -65,12 +72,39 @@ def verify_bundle(folder):
         raise ValueError("Evaluation checksum mismatch")
     ev = EvaluationArtifact.model_validate_json(source)
     audit.check_evaluation_labels(ev.result.class_labels)
-    if (ev.run_id, ev.attempt_id, ev.result.selected_model) != (
+    if (
+        ev.run_id,
+        ev.attempt_id,
+        ev.result.selected_model,
+        ev.engine,
+        ev.result.split.row_indices_sha256,
+        ev.result.split.random_state,
+    ) != (
         audit.run_id,
         audit.attempt_id,
         audit.model,
+        audit.engine,
+        audit.split_hash,
+        audit.seed,
     ):
         raise ValueError("Report identity mismatch")
+    if trusted_reference is not None and (
+        audit.schema_version < 3
+        or audit.status != "completed"
+        or audit.provenance.predictor_identity != "learner_and_predictions_matched"
+        or audit.provenance.reference != trusted_reference
+    ):
+        raise ValueError("No matching trusted training reference")
+    if audit.schema_version >= 3:
+        verify_rendering(folder, manifest, audit, ev)
+        return {
+            "files_verified": len(manifest),
+            "evaluation_verified": True,
+            "reports_reproduced": True,
+            "trusted_reference_checked": trusted_reference is not None,
+        }
+    if "report-context.json" in manifest:
+        raise ValueError("Unexpected report context on legacy audit")
     reports = ["audit.md", "audit.html"]
     if (folder / "audit-print.html").exists():
         reports.append("audit-print.html")
@@ -82,4 +116,50 @@ def verify_bundle(folder):
             for metric in entry.metrics.values():
                 if metric.value is not None and str(metric.value) not in body:
                     raise ValueError("Report metric missing")
-    return {"files_verified": len(manifest), "evaluation_verified": True}
+    return {
+        "files_verified": len(manifest),
+        "evaluation_verified": True,
+        "reports_reproduced": False,
+        "trusted_reference_checked": False,
+    }
+
+
+def verify_rendering(folder, manifest, audit, ev):
+    if not {"audit-print.html", "report-context.json"} <= manifest.keys():
+        raise ValueError("Missing printable report or report context")
+    context = ReportContext.model_validate_json(
+        (folder / "report-context.json").read_bytes()
+    )
+    if context.scores != score_rows(ev.result):
+        raise ValueError("Model scores differ from the original evaluation")
+    if (
+        context.summary is not None
+        and preprocessing_fingerprint(context.summary)
+        != audit.provenance.preprocessing_sha256
+    ):
+        raise ValueError("Preprocessing summary differs from audit")
+    if audit.status == "completed" and context.summary is None:
+        raise ValueError("Missing preprocessing summary")
+    if {f"plots/{image}" for image in context.images} != {
+        name for name in manifest if name.startswith("plots/")
+    }:
+        raise ValueError("Chart inventory differs from report context")
+    if context.importance_csv != ("feature_importance.csv" in manifest):
+        raise ValueError("Importance CSV inventory differs from report context")
+    if context.importance_csv:
+        with (folder / "feature_importance.csv").open(
+            encoding="utf-8", newline=""
+        ) as stream:
+            saved = list(csv.reader(stream))
+        expected = [["output", "feature", "mean_absolute_contribution"]]
+        for out in audit.outputs:
+            for feature, value in sorted(
+                out.importance.items(), key=lambda pair: -pair[1]
+            ):
+                expected.append([out.label, feature, str(value)])
+        if saved != expected:
+            raise ValueError("Importance CSV differs from explanation")
+    for name, expected_text in render_reports(audit, ev, context).items():
+        actual = (folder / name).read_text(encoding="utf-8")
+        if actual != expected_text.replace("\r\n", "\n").replace("\r", "\n"):
+            raise ValueError(f"Report content differs from the evidence: {name}")

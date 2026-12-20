@@ -10,6 +10,7 @@ from sklearn.preprocessing import OneHotEncoder
 from .capabilities import Unsupported, inspect_tree
 from .contracts import ABS_TOL, REL_TOL, Local, Output
 from .feature_mapping import verified_mapping
+from .provenance import check_learner
 
 
 def resolve(model, X, engine, name):
@@ -50,6 +51,7 @@ def explain(audit, model, X, predictions, labels):
     tree, frame = resolve(model, X, audit.engine, audit.model)
     spec = inspect_tree(tree, audit.engine, labels)
     package = spec.library
+    check_learner(audit, tree, package)
     audit.implementation = f"{package}.{type(tree).__name__}"
     cols = list(frame.columns)
     if (

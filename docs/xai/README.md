@@ -2,6 +2,8 @@
 
 Start with [Phase 1 walkthrough](phase-1.md) for feature ownership, model checks, an example calculation and the focused tests.
 
+Read [Phase 2 walkthrough](phase-2.md) to capture trusted training evidence, choose a verification mode and check the saved reports. New schema 3 bundles include report-context.json and require both HTML reports.
+
 ## Run a first example
 From the repository root in PowerShell, with the project dependencies installed, run
 
@@ -31,7 +33,7 @@ Open the printed audit.html path. The demo trains a small XGBoost classifier on 
 
 Supply the original PreparedDataset, current attempt's evaluation.json, and a trusted fitted predictor from that same attempt. Use JSON-compatible summaries stripped of secrets for profile and route, including rationale and exclusions. Omit optional fields if unavailable. The runner checks the split hash, class order and selected metrics. These checks cannot prove dataset contents or model identity by themselves. Never load unknown pickle files. Call separately after training commits. A malformed evaluation file or filesystem failure can raise an exception to the caller. Keep this separate from the run status transaction.
 
-The runner writes xai/<unique id>/ beside evaluation.json. Read explanation.json with Audit.model_validate_json. The status describes the explanation only. Review limitations for missing diagnostics. The two report formats are audit.md and audit.html. manifest.json contains SHA-256 checksums of the three files. Reports include row indices, feature names, group labels and supplied context. Keep them private. API registration and access control belong to the backend owner.
+The runner writes xai/<unique id>/ beside evaluation.json. Read explanation.json with Audit.model_validate_json. The status describes the explanation only. Review limitations for missing diagnostics. The reports are audit.md, audit.html and audit-print.html. manifest.json contains checksums for the saved files. Reports include row indices, feature names, group labels and supplied context. Keep them private. API registration and access control belong to the backend owner.
 
 TreeSHAP uses the fitted library's native contribution API. Reference rows are used only for duplicate checks. Fitted tree path statistics determine the explanation baseline. The test sample is uniform without replacement. The seed comes from Module 08. Direct estimators must use original named DataFrame inputs and their class name as selected_model. AutoGluon uses its own transformation and wrapper preprocessing. Leave Options.feature_map unset for automatic mapping. An explicit map must match the fitted lineage exactly, including order. Unverified feature orders, mixed transformations, unsupported models, stacked or weighted predictors and multi-child bags are unsupported. The AutoGluon trainer interface is version sensitive. Recheck after upgrades.
 

@@ -13,12 +13,12 @@ from backend.app.pipeline.evaluation import evaluate_models
 from backend.app.pipeline.preprocessing import PreparedDataset
 from backend.app.schemas.evaluation import EvaluationArtifact
 
-from .capabilities import Unsupported
+from .capabilities import Unsupported, inspect_tree
 from .contracts import Audit, Options, SourceReference
 from .diagnostics import diagnose
-from .provenance import record
+from .provenance import EvidenceError, learner_evidence, prediction_fingerprint, record
 from .report import persist
-from .trees import explain
+from .trees import explain, resolve
 
 
 def versions():
@@ -138,6 +138,19 @@ def predictions(a, p, r, model):
         if classes != r.class_labels:
             raise Unsupported("Class order differs from evaluation")
         prob = aligned_values(model.predict_proba(X), X.index, r.class_labels)
+    provenance = a.provenance
+    provenance.predictions_sha256 = prediction_fingerprint(
+        X.index, r.class_labels, pred, prob
+    )
+    if provenance.reference and provenance.reference.predictions_sha256 not in (
+        None,
+        provenance.predictions_sha256,
+    ):
+        provenance.source_status = "mismatch"
+        provenance.detail = (
+            "Ordered predictions or probabilities differ from the training reference."
+        )
+        raise EvidenceError(provenance.detail)
     check = evaluate_models(
         p,
         selected_model=a.model,
@@ -149,15 +162,78 @@ def predictions(a, p, r, model):
     if check.class_labels != r.class_labels:
         raise AlignmentError("Training labels differ from evaluation")
     original = next(entry for entry in r.leaderboard if entry.selected)
+    compare_scores(original, check.leaderboard[0], "Selected model")
+    compare_scores(r.baseline, check.baseline, "Baseline")
+    provenance.metrics_reproduced = True
+    return pred, prob
+
+
+def compare_scores(original, reproduced, role):
+    if (
+        original.model != reproduced.model
+        or original.metrics.keys() != reproduced.metrics.keys()
+        or original.warnings != reproduced.warnings
+    ):
+        raise AlignmentError(f"{role} name, metrics or warnings differ from evaluation")
     for key, metric in original.metrics.items():
-        v = check.leaderboard[0].metrics[key].value
+        current = reproduced.metrics[key]
+        if (metric.unit, metric.direction) != (current.unit, current.direction):
+            raise AlignmentError(
+                f"{role} {key} unit or direction differs from evaluation"
+            )
+        v = current.value
         if v != metric.value and (
             v is None
             or metric.value is None
             or not np.isclose(v, metric.value, rtol=1e-5, atol=1e-7)
         ):
-            raise ValueError("Prediction metrics differ")
-    return pred, prob
+            raise AlignmentError(f"{role} {key} differs from evaluation")
+
+
+def capture_reference(
+    evaluation_path, prepared, *, model, model_artifact
+) -> SourceReference:
+    """Called by the training owner with the original inputs at evaluation time."""
+    source = Path(evaluation_path).read_bytes()
+    ev = EvaluationArtifact.model_validate_json(source)
+    audit = _new_audit(ev, source, Options())
+    if audit.method != "TreeSHAP":
+        raise Unsupported("Training references currently support the tree path only")
+    verify(audit, prepared, ev.result)
+    record(audit, prepared, model_artifact)
+    predictions(audit, prepared, ev.result, model)
+    tree, _ = resolve(
+        model, prepared.X_validation_raw.iloc[:1], audit.engine, audit.model
+    )
+    spec = inspect_tree(tree, audit.engine, ev.result.class_labels)
+    audit.provenance.learner_sha256, _ = learner_evidence(tree, spec.library)
+    return audit.current_reference()
+
+
+def _new_audit(ev, source, opts):
+    r = ev.result
+    tfm = ev.engine in {"tabpfn", "tabicl"}
+    method = (
+        "MATLAB"
+        if tfm
+        else "TreeSHAP"
+        if ev.engine in {"autogluon.tabular", "xgboost", "lightgbm", "catboost"}
+        else "none"
+    )
+    return Audit(
+        run_id=ev.run_id,
+        attempt_id=ev.attempt_id,
+        model=r.selected_model,
+        engine=ev.engine,
+        method=method,
+        reason="Explanation pending.",
+        versions=versions(),
+        seed=r.split.random_state,
+        options=opts,
+        created_utc=datetime.now(timezone.utc).isoformat(),
+        split_hash=r.split.row_indices_sha256,
+        evaluation_sha256=hashlib.sha256(source).hexdigest(),
+    )
 
 
 def run_audit(
@@ -176,30 +252,10 @@ def run_audit(
     path = Path(evaluation_path)
     source = path.read_bytes()
     ev = EvaluationArtifact.model_validate_json(source)
-    r = ev.result
     opts = options or Options()
-    tfm = ev.engine in {"tabpfn", "tabicl"}
-    method = (
-        "MATLAB"
-        if tfm
-        else "TreeSHAP"
-        if ev.engine in {"autogluon.tabular", "xgboost", "lightgbm", "catboost"}
-        else "none"
-    )
-    a = Audit(
-        run_id=ev.run_id,
-        attempt_id=ev.attempt_id,
-        model=r.selected_model,
-        engine=ev.engine,
-        method=method,
-        reason="Explanation pending.",
-        versions=versions(),
-        seed=r.split.random_state,
-        options=opts,
-        created_utc=datetime.now(timezone.utc).isoformat(),
-        split_hash=r.split.row_indices_sha256,
-        evaluation_sha256=hashlib.sha256(source).hexdigest(),
-    )
+    a = _new_audit(ev, source, opts)
+    r, method = ev.result, a.method
+    tfm = method == "MATLAB"
     a.limitations.append(
         "Exploratory signals only. Group differences and correlations do not establish bias, causation or leakage."
     )
@@ -257,7 +313,7 @@ def run_audit(
             except Unsupported as exc:
                 a.status = "unsupported"
                 a.reason = str(exc)
-            except AlignmentError as exc:
+            except (AlignmentError, EvidenceError) as exc:
                 a.status = "failed"
                 a.reason = str(exc)
             except ImportError:
@@ -306,7 +362,7 @@ def run_audit(
         a.reason = str(exc)
     except ImportError:
         a.reason = "Missing optional model dependency."
-    except AlignmentError as exc:
+    except (AlignmentError, EvidenceError) as exc:
         a.status = "failed"
         a.reason = str(exc)
     except Exception as exc:  # noqa: BLE001 - isolate optional diagnostics and predictor failures
