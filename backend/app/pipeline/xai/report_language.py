@@ -134,13 +134,106 @@ def sampling_summary(audit, result):
                 else f"Target range {i + 1}"
             )
             yield f"{name} — {drawn} of {total} test rows included."
-    yield f"Random seed {audit.seed}. We used {len(audit.training_reference_indices)} training rows only to check for repeats. The starting score comes from the fitted trees."
+    if audit.schema_version >= 5:
+        yield f"Random seed {audit.seed}. Training rows are used separately for duplicate checks. The starting score comes from the fitted trees."
+    else:
+        yield f"Random seed {audit.seed}. We used {len(audit.training_reference_indices)} training rows only to check for repeats. The starting score comes from the fitted trees."
     yield "Individual examples and dot charts use selected rows without weighting. They may differ from the overall pattern."
+
+
+def stability_summary(check):
+    if check.status != "completed":
+        yield "Ranking stability was not measured. " + check.reason
+        return
+    yield (
+        f"We drew {check.repeats} new samples from the same explained rows, allowing repeats. "
+        "The fitted model stayed the same."
+    )
+    if check.method == "stratified_bootstrap":
+        yield "We drew rows within each sampled group and kept its original share of the test set."
+    yield (
+        f"We compared the top {check.top_k} against the original ranking. Tied factors share the available places. "
+        "The ranges below show the middle 90% of resampled averages."
+    )
+    yield (
+        "This checks sensitivity to the rows we have. It cannot show how the model will behave after retraining or on new data. "
+        "The ranges are descriptive and do not measure prediction accuracy."
+    )
+
+
+def ranking_summary(ranking, repeats):
+    if ranking.mean_overlap is None:
+        yield "There was no usable ranking comparison. Equal scores cannot distinguish factors."
+        return
+    yield (
+        f"On average, {ranking.mean_overlap:.1%} of the leading places matched the original list "
+        f"across {ranking.defined_correlations} of {repeats} samples with comparable rankings."
+    )
+    yield (
+        f"The average rank correlation was {ranking.mean_spearman:.3f}. "
+        "A value of 1 means the same order, 0 means no consistent rank relationship and -1 means the reverse order."
+    )
+
+
+def risk_summary(audit):
+    for finding in audit.findings:
+        m = finding.measures
+        if finding.kind == "imbalance" and "training_share" in m:
+            yield f"{finding.detail}. This class accounted for {m['training_share']:.1%} of training rows."
+            if "recall" in m:
+                yield (
+                    f"The model identified {int(m['correct'])} of {finding.rows} actual cases ({m['recall']:.1%}). "
+                    f"The estimated 95% range for this rate is {m['recall_low']:.1%} to {m['recall_high']:.1%}."
+                )
+                if "precision" not in m:
+                    yield "The model never predicted this class, so precision cannot be calculated."
+            elif not finding.rows:
+                yield "No test examples were available for this class."
+        if finding.kind in {"segment", "fairness"} and "other_rows" in m:
+            if "group_rate" in m:
+                description = f"{m['group_rate']:.1%} compared with {m['other_rate']:.1%}. Estimated 95% range for this group {m['rate_low']:.1%} to {m['rate_high']:.1%}."
+            elif "error_low" in m:
+                description = f"{m['group_loss']:.1%} compared with {m['other_loss']:.1%}. Estimated 95% range for this group {m['error_low']:.1%} to {m['error_high']:.1%}."
+            else:
+                description = f"{m['group_loss']:.3g} compared with {m['other_loss']:.3g} target units. Standard error for this group {m['mae_standard_error']:.3g}."
+            yield f"{finding.detail}. {finding.rows} versus {int(m['other_rows'])} eligible rows. {description}"
 
 
 def warnings(audit, result):
     """Return title, explanation and actions only for evidence-supported flags."""
     items = []
+    check = audit.stability
+    if check and check.status == "failed":
+        items.append(
+            (
+                "Ranking stability could not be checked",
+                check.reason,
+                [
+                    "Review the calculation with the model owner before relying on the order of the factors."
+                ],
+            )
+        )
+    elif check and check.status == "completed":
+        for ranking in check.rankings:
+            if ranking.defined_correlations < check.repeats:
+                items.append(
+                    (
+                        "Some rankings could not be compared",
+                        f"For output {ranking.label}, {check.repeats - ranking.defined_correlations} comparisons had no clear order because all scores in a ranking were equal.",
+                        ["Inspect tied scores before interpreting a leading factor."],
+                    )
+                )
+            if ranking.mean_overlap is not None and ranking.mean_overlap < 0.70:
+                items.append(
+                    (
+                        "The leading factors changed across samples",
+                        f"For output {ranking.label}, the leading places matched {ranking.mean_overlap:.1%} on average. This is below the 70% review guideline.",
+                        [
+                            "Compare the ranges for competing factors. Review a larger representative sample if available.",
+                            "Treat the exact order as uncertain. This flag alone does not establish a model defect.",
+                        ],
+                    )
+                )
     if audit.sampling and audit.sampling.scope == "targeted":
         items.append(
             (
@@ -205,11 +298,28 @@ def warnings(audit, result):
             )
         )
     for finding in audit.findings:
+        if (
+            audit.schema_version >= 5
+            and finding.measures.get("largest_to_smallest", 0) >= 5
+        ):
+            items.append(
+                (
+                    "Training classes are uneven",
+                    f"The largest class has {finding.measures['largest_to_smallest']:.1f} times as many examples as the smallest. Overall accuracy can hide missed cases.",
+                    [
+                        "Check how often the model identified each class and review the cost of missing rare cases."
+                    ],
+                )
+            )
         if finding.kind == "leakage":
             items.append(
                 (
                     "Possible data leakage needs review",
-                    "Some inputs may repeat training information or closely match the target. This is a signal to investigate, not proof of leakage. "
+                    (
+                        "This is a signal to investigate, not proof of leakage. "
+                        if audit.schema_version >= 5
+                        else "Some inputs may repeat training information or closely match the target. This is a signal to investigate, not proof of leakage. "
+                    )
                     + finding.detail,
                     [
                         "Check that each input would be available when a real prediction is made.",

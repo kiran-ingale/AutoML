@@ -1,5 +1,7 @@
 # Real dataset validation
 
+For the current experiments see [Phase 4](phase-4.md) and the [updated results](phase-4-results.md). The default offline run now includes Wine and two controlled simulations alongside the original three datasets. Supplying the optional trusted data directory adds Titanic and California Housing. The notes below describe the original benchmark and its historical measurements.
+
 Run from the repository root with the existing project virtual environment.
 
     .\.venv\Scripts\python.exe -m backend.app.pipeline.xai.validation --output xai-validation
@@ -28,7 +30,7 @@ Classification gets a training class-distribution chart. Diabetes gets a group M
 
 Native and persisted contributions must reconstruct the raw model output within numerical tolerance. The explanation adapter also verifies that raw-score conversion matches predictor outputs. This is a reconstruction check. It does not establish causal fidelity.
 
-Stability uses three seeds to select half of the final-test rows while keeping the model fixed. Spearman correlations compare feature importance rankings. Top-feature overlap compares up to five features. On Iris with four features this overlap is necessarily one, so inspect Spearman as well. Constant rankings yield null correlations. No stability pass threshold is imposed.
+The separate validation check uses three seeds to select half of the final-test rows, capped at 500, while keeping the model fixed. Spearman correlations compare feature importance rankings. Top-feature overlap compares up to five features and at most half of the original features. Iris uses two leading features. Constant rankings yield missing correlations and overlaps. The audit's bootstrap is a separate calculation.
 
 Runtime includes prediction verification, diagnostics, explanations, reporting and plots. It excludes training. Check runtime is measured separately. All timing is specific to the computer and package versions.
 
@@ -50,7 +52,7 @@ Pytest clears the specified basetemp directory. Use a fresh dedicated directory 
 
 ## Expanded compatibility review
 
-The command now runs nine combinations of the three datasets and three libraries. Benchmark columns replace spaces with underscores before model fitting. The dataset profile records original_feature_names. This avoids LightGBM's internal whitespace renaming and keeps all three benchmark inputs identical. Results are in validation-results.md.
+The earlier comparison covered nine combinations of the three datasets and three libraries. Benchmark columns replace spaces with underscores before model fitting. The dataset profile records original_feature_names. This avoids LightGBM's internal whitespace renaming and keeps all three benchmark inputs identical. Earlier results are in validation-results.md.
 
 verification.py verifies report manifest checksums, original evaluation checksum, run/attempt/model identity and the presence of original evaluation values in both report formats. It does not prove that a supplied model is the original model. Corrupted report files cause verification to fail.
 

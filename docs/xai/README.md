@@ -6,6 +6,8 @@ Read [Phase 2 walkthrough](phase-2.md) to capture trusted training evidence, cho
 
 Follow [Phase 3 walkthrough](phase-3.md) for unfamiliar datasets, sample selection and weighting. Schema 4 records the actual sample design and coverage.
 
+Read the [Phase 4 guide](phase-4.md) for ranking stability, diagnostic warnings and reproducible experiments. Schema 5 adds resampling evidence and preserves earlier report verification. See the [24 experiment results](phase-4-results.md).
+
 ## Run a first example
 From the repository root in PowerShell, with the project dependencies installed, run
 
@@ -18,8 +20,8 @@ Open the printed audit.html path. The demo trains a small XGBoost classifier on 
 1. Check the selected model, attempt, primary metric, warnings and baseline. A baseline classifier is a separate comparison model. It is different from the TreeSHAP baseline.
 2. For each class margin or regression output, add the row's signed contributions to its TreeSHAP baseline. The result should equal the raw output. For example, a baseline of 0.2 plus contributions of 0.5 and -0.1 gives 0.6. For a binary logistic model, probability = 1 / (1 + exp(-0.6)), about 0.646. Contributions are in margin units, not percentage points. For multiclass, apply softmax to all reconstructed margins together.
 3. Global importance averages absolute contributions, weighting sampled groups by their share of the test set. Error and boundary results describe selected cases only. When several columns represent one original feature, sum their signed contributions for each row before taking absolute values. Large importance alone does not establish causality.
-4. Read group loss as error rate for classification or mean absolute error for regression. Compare group loss to the overall final-test loss. The default review threshold is 0.10 absolute error rate or 10% of overall MAE. Weak segments flag larger losses. Fairness screening flags gaps in either direction. These descriptive thresholds are configurable, without statistical significance claims. Group labels are included only for explicitly requested columns with enough observations. Use approved categories only. No protected attribute is inferred.
-5. The class report compares training counts with final-test class support and recall. Duplicate screening compares the test rows to a sampled training reference, so it may miss repeats. Target matches and high numeric correlations are prompts for review. The final test should never be reused for tuning.
+4. Read group loss as error rate for classification or mean absolute error for regression. Compare each group with the remaining eligible test rows. The default review threshold is ten percentage points or 10% of overall MAE. Weak segments flag higher loss. Fairness screening flags gaps in either direction and includes binary true and false positive rates when supported. These thresholds are descriptive. Use approved categories only. No protected attribute is inferred.
+5. The class report compares training counts with test support, recall, precision and F1. Duplicate screening compares test rows against all training rows up to two million raw feature cells, then uses a sampled training reference for larger tables. Target matches and high numeric correlations are prompts for review. The final test should never be reused for tuning.
 
 ## Call from Python after evaluation has been saved
 

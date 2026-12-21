@@ -13,7 +13,10 @@ from .report_language import (
     class_name,
     individual_explanation,
     overview,
+    ranking_summary,
+    risk_summary,
     sampling_summary,
+    stability_summary,
     warnings,
 )
 
@@ -170,9 +173,22 @@ def render_reports(a, ev, context):
             md.append("- " + action)
         html.append("</ul></aside>")
 
+    if a.schema_version >= 5 and a.findings:
+        summary_lines = list(risk_summary(a))
+        if summary_lines:
+            section("Where did the model make mistakes?")
+            line(
+                "These checks use the full test set. Small groups can give uncertain estimates. A difference alone cannot establish unfairness."
+            )
+            for text in summary_lines:
+                line(text)
     if a.sampling:
         section("Which rows did we explain?")
         for text in sampling_summary(a, r):
+            line(text)
+    if a.stability:
+        section("How much does the ranking change?")
+        for text in stability_summary(a.stability):
             line(text)
     targeted = a.sampling and a.sampling.scope == "targeted"
     section(
@@ -201,7 +217,7 @@ def render_reports(a, ev, context):
         "This preference controls human-readable reports and waterfall charts. Machine-readable explanation.json retains the examples requested by the local option. Set local=0 as well if these should not be saved."
     )
 
-    for output in a.outputs:
+    for index, output in enumerate(a.outputs):
         label = (
             "Predicted value"
             if r.class_labels is None
@@ -209,20 +225,38 @@ def render_reports(a, ev, context):
         )
         section("Factors for " + label)
         ordered = sorted(output.importance.items(), key=lambda item: -item[1])
-        line(
-            (
-                "For these selected cases, the most influential factors were "
-                if targeted
-                else "The most influential factors were "
+        ranking = None
+        if a.stability and a.stability.status == "completed":
+            ranking = a.stability.rankings[index]
+            for text in ranking_summary(ranking, a.stability.repeats):
+                line(text)
+        if (
+            a.schema_version >= 5
+            and len(ordered) > 1
+            and ordered[0][1] == ordered[-1][1]
+        ):
+            line(
+                "All factors have the same average influence. No factor ranks above another."
             )
-            + ", ".join(name for name, _ in ordered[:3])
-            + "."
-        )
+        else:
+            line(
+                (
+                    "For these selected cases, the most influential factors were "
+                    if targeted
+                    else "The most influential factors were "
+                )
+                + ", ".join(name for name, _ in ordered[:3])
+                + "."
+            )
+        maximum = max(output.importance.values()) or 1
         for name, value in ordered:
             line(f"{name}  {value:.6g}")
-            html.append(
-                f'<meter min="0" max="{max(output.importance.values()) or 1}" value="{value}"></meter>'
-            )
+            html.append(f'<meter min="0" max="{maximum}" value="{value}"></meter>')
+            if ranking:
+                feature = ranking.features[name]
+                line(
+                    f"Resampled range {feature.p05:.4g} to {feature.p95:.4g}. Share of a top {a.stability.top_k} place across samples {feature.top_k_frequency:.1%}."
+                )
         if include:
             shown = output.examples[: a.options.report_examples]
             line(
@@ -300,8 +334,14 @@ def render_reports(a, ev, context):
             "training_reference_indices",
             "explained_indices",
             "sampling",
+            "stability",
         },
     )
+    if a.schema_version < 5:
+        for key in ("stability_repeats", "stability_top_k", "max_stability_values"):
+            evidence["options"].pop(key)
+    elif a.stability:
+        evidence["stability"] = a.stability.model_dump(exclude={"rankings"})
     if a.schema_version < 4:
         # Version 3 reports must still reproduce byte for byte.
         for key in (

@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
 RowId = Annotated[int, Field(strict=True, ge=-(2**63), lt=2**63)]
 Magnitude = Annotated[FiniteFloat, Field(ge=0)]
+Fraction = Annotated[FiniteFloat, Field(ge=0, le=1)]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 ABS_TOL = 1e-4
 REL_TOL = 1e-5
@@ -27,6 +28,9 @@ class Options(Contract):
     sampling_group: str | None = None
     quantile_bins: int = Field(default=10, ge=2, le=50)
     decision_threshold: float | None = Field(default=None, gt=0, lt=1)
+    stability_repeats: Literal[0] | Annotated[int, Field(ge=20, le=500)] = 100
+    stability_top_k: int = Field(default=5, ge=1, le=50)
+    max_stability_values: int = Field(default=25_000_000, gt=0)
     local: int = Field(default=10, ge=0, le=500)
     max_evaluation_rows: int = Field(default=100000, gt=0)
     max_source_rows: int = Field(default=1000000, gt=0)
@@ -173,6 +177,91 @@ class Output(Contract):
         return self
 
 
+class FeatureStability(Contract):
+    p05: Magnitude
+    p95: Magnitude
+    top_k_frequency: Fraction
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.p05 > self.p95:
+            raise ValueError("Reversed importance range")
+        return self
+
+
+class RankingStability(Contract):
+    label: str
+    features: dict[str, FeatureStability] = Field(min_length=2)
+    mean_spearman: Annotated[FiniteFloat, Field(ge=-1, le=1)] | None
+    defined_correlations: int = Field(ge=0)
+    mean_overlap: Fraction | None
+
+
+class Stability(Contract):
+    status: Literal["completed", "skipped", "failed"]
+    reason: str = ""
+    method: Literal["bootstrap", "stratified_bootstrap"] | None = None
+    seed: int
+    repeats: int = 0
+    top_k: int = 0
+    rankings: list[RankingStability] = []
+
+    def check_against(self, audit):
+        if self.seed != audit.seed:
+            raise ValueError("Stability seed differs from audit")
+        if self.status != "completed":
+            if (
+                self.rankings
+                or self.repeats
+                or self.top_k
+                or self.method
+                or not self.reason.strip()
+            ):
+                raise ValueError(
+                    "Incomplete stability checks need a reason and no results"
+                )
+            return
+        opts = audit.options
+        design = audit.sampling
+        width = len(audit.outputs[0].importance)
+        expected_method = (
+            "stratified_bootstrap" if design.weights is not None else "bootstrap"
+        )
+        if (
+            self.reason
+            or design.scope != "final_test"
+            or len(audit.explained_indices) < 10
+            or (design.weights is not None and 1 in design.selected)
+            or len(audit.explained_indices) * width * len(audit.outputs) * self.repeats
+            > opts.max_stability_values
+            or self.method != expected_method
+            or self.repeats != opts.stability_repeats
+            or self.repeats < 20
+            or self.top_k != min(opts.stability_top_k, width // 2)
+            or len(self.rankings) != len(audit.outputs)
+        ):
+            raise ValueError("Stability settings differ from sample or request")
+        for output, ranking in zip(audit.outputs, self.rankings, strict=True):
+            if (
+                ranking.label != output.label
+                or ranking.features.keys() != output.importance.keys()
+            ):
+                raise ValueError("Stability output or feature mismatch")
+            if (
+                ranking.defined_correlations > self.repeats
+                or (ranking.mean_spearman is None)
+                != (ranking.defined_correlations == 0)
+                or (ranking.mean_overlap is None) != (ranking.defined_correlations == 0)
+            ):
+                raise ValueError("Inconsistent number of rank comparisons")
+            if not math.isclose(
+                math.fsum(f.top_k_frequency for f in ranking.features.values()),
+                self.top_k,
+                abs_tol=1e-8,
+            ):
+                raise ValueError("Top feature frequencies do not sum to k")
+
+
 class TreeSpec(Contract):
     library: Literal["xgboost", "lightgbm", "catboost"]
     booster: str = Field(min_length=1)
@@ -219,7 +308,7 @@ class Provenance(Contract):
 
 
 class Audit(Contract):
-    schema_version: Literal[1, 2, 3, 4] = 4
+    schema_version: Literal[1, 2, 3, 4, 5] = 5
     run_id: UUID
     attempt_id: UUID
     model: str
@@ -237,6 +326,7 @@ class Audit(Contract):
     training_reference_indices: list[RowId] = []
     explained_indices: list[RowId] = []
     sampling: Sampling | None = None
+    stability: Stability | None = None
     feature_map: dict[str, str] = {}
     mapping_source: Literal["identity", "autogluon", "sklearn"] | None = None
     tree_spec: TreeSpec | None = None
@@ -292,6 +382,8 @@ class Audit(Contract):
         if len(set(train + test)) != len(train) + len(test):
             raise ValueError("Repeated or overlapping row IDs")
         if self.status != "completed":
+            if self.stability is not None:
+                raise ValueError("Stability requires completed explanations")
             if self.outputs or not self.reason.strip() or self.sampling is not None:
                 raise ValueError("Incomplete results need a reason and no outputs")
             return self
@@ -301,6 +393,10 @@ class Audit(Contract):
             if self.sampling is None:
                 raise ValueError("Missing sampling evidence")
             self.sampling.check_design(self.options, self.class_labels, len(test))
+        if self.schema_version >= 5:
+            if self.stability is None:
+                raise ValueError("Missing stability status")
+            self.stability.check_against(self)
         if not self.feature_map or not self.implementation or not self.scale:
             raise ValueError("Missing explanation metadata")
         titles = [output.label for output in self.outputs]

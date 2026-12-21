@@ -128,6 +128,7 @@ def explain(audit, model, X, predictions, labels, weights=None):
     if not np.allclose(values.sum(axis=2), raw, atol=ABS_TOL, rtol=REL_TOL):
         raise ValueError("TreeSHAP additivity check failed")
     outputs = []
+    contributions = []
     for k, title in enumerate(titles):
         grouped = {}
         for j, col in enumerate(cols):
@@ -137,6 +138,7 @@ def explain(audit, model, X, predictions, labels, weights=None):
         if not np.allclose(reconstructed, raw[:, k], atol=ABS_TOL, rtol=REL_TOL):
             raise ValueError("Grouped contributions do not reconstruct the raw score")
         # Only the population estimate is weighted. Local scores stay in model units.
+        contributions.append(grouped)
         importance = {
             c: float(np.average(np.abs(v), weights=weights)) for c, v in grouped.items()
         }
@@ -167,3 +169,4 @@ def explain(audit, model, X, predictions, labels, weights=None):
     audit.outputs = outputs
     audit.reason = ""
     audit.status = "completed"
+    return contributions

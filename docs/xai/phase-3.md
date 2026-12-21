@@ -60,7 +60,7 @@ A simple average would give 4.67 and overstate the rare case's influence. [TreeS
 
 Open **Which rows did we explain?** in audit.html, audit-print.html or audit.md. Compare selected and available row counts. A warning identifies targeted results. Error and boundary averages describe only those selected predictions. Their CSV column and explanation charts are labeled accordingly when plots are generated. Model scores and group diagnostics still use the full final test. Never use this holdout to tune the model or choose a cutoff.
 
-- **Training reference** uses up to background rows to screen for exact repeats. A match alone cannot prove leakage.
+- **Training reference** uses up to background rows to screen for exact repeats. From [Phase 4](phase-4.md) the check uses all training rows when the table fits the duplicate screening budget. A match alone cannot prove leakage.
 - **TreeSHAP baseline** comes from fitted tree path statistics.
 - **Explanation sample** uses up to sample test rows, default 500 and maximum 2000.
 - **Local examples** are the first local rows from that selection. For ranked selections, the most extreme cases appear first. The individual_examples preference controls display. Set local=0 to store no example contributions.

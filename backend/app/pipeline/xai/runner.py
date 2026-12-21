@@ -20,6 +20,7 @@ from .input_validation import AlignmentError, check_limits, check_prepared
 from .provenance import EvidenceError, learner_evidence, prediction_fingerprint, record
 from .report import persist
 from .sampling import select_rows
+from .stability import check_stability
 from .trees import explain, resolve
 
 
@@ -27,6 +28,7 @@ def versions():
     result = {"python": platform.python_version()}
     for package in [
         "numpy",
+        "scipy",
         "pandas",
         "scikit-learn",
         "autogluon.tabular",
@@ -321,7 +323,7 @@ def run_audit(
                 opts, a.seed, test, prepared.y_validation, pred, prob, r.class_labels
             )
             X = test.iloc[positions]
-            explain(
+            contributions = explain(
                 a,
                 model,
                 X,
@@ -329,6 +331,8 @@ def run_audit(
                 r.class_labels,
                 a.sampling.weights,
             )
+            a.stability = check_stability(a, contributions)
+            del contributions
             a.limitations.append(
                 "Native TreeSHAP uses fitted tree path counts. Training reference rows are for duplicate screening only."
             )
@@ -350,6 +354,7 @@ def run_audit(
         a.outputs = []
         a.explained_indices = []
         a.sampling = None
+        a.stability = None
     return persist(
         path.parent,
         a,
