@@ -19,9 +19,13 @@ The module explains fitted models using the exact raw features and partition fro
 | Multi-child bags and stacked or weighted ensembles | Unsupported |
 | TabPFN and TabICL | MATLAB explanations unavailable pending real verification |
 | Nested objects, images, text embeddings, multioutput targets | Outside the current tabular contract |
+| Timestamps, dates, durations and complex numbers | Raw typed features require a verified transformation. Date-like strings are left as strings |
+| Unfamiliar CSVs | The offline helper checks UTF-8 headers, duplicate names, record widths and limits before loading the table. A valid saved evaluation can still be reported if preparation fails |
 | Arbitrary external indices | Must conform to Module 08 integer row-index contract |
 
 ## Configurable budgets
+
+See [Phase 3](phase-3.md) for automatic and focused sampling. CSV checks count the raw rows and features before preprocessing. The prepared-data checks also use the original source row count. The contribution budget includes the bias column.
 
 Options rejects background/sample values above 2000 and stored local examples above 500. Default limits are 100000 final-test rows, 1000000 total raw rows, 2000 features, 20 class outputs and 2000000 contribution values. Budgets are checked on raw and transformed feature sizes before TreeSHAP. Counts are conservative for binary classifiers.
 

@@ -72,6 +72,8 @@ def verify_bundle(folder, *, trusted_reference=None):
         raise ValueError("Evaluation checksum mismatch")
     ev = EvaluationArtifact.model_validate_json(source)
     audit.check_evaluation_labels(ev.result.class_labels)
+    if audit.sampling and audit.sampling.population != ev.result.split.test_rows:
+        raise ValueError("Sampling population differs from evaluation")
     if (
         ev.run_id,
         ev.attempt_id,
@@ -151,7 +153,12 @@ def verify_rendering(folder, manifest, audit, ev):
             encoding="utf-8", newline=""
         ) as stream:
             saved = list(csv.reader(stream))
-        expected = [["output", "feature", "mean_absolute_contribution"]]
+        column = (
+            audit.sampling.importance_column
+            if audit.sampling
+            else "mean_absolute_contribution"
+        )
+        expected = [["output", "feature", column]]
         for out in audit.outputs:
             for feature, value in sorted(
                 out.importance.items(), key=lambda pair: -pair[1]

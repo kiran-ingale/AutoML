@@ -2,7 +2,9 @@
 
 Start with [Phase 1 walkthrough](phase-1.md) for feature ownership, model checks, an example calculation and the focused tests.
 
-Read [Phase 2 walkthrough](phase-2.md) to capture trusted training evidence, choose a verification mode and check the saved reports. New schema 3 bundles include report-context.json and require both HTML reports.
+Read [Phase 2 walkthrough](phase-2.md) to capture trusted training evidence, choose a verification mode and check the saved reports. Bundles from schema 3 onward include report-context.json and require both HTML reports.
+
+Follow [Phase 3 walkthrough](phase-3.md) for unfamiliar datasets, sample selection and weighting. Schema 4 records the actual sample design and coverage.
 
 ## Run a first example
 From the repository root in PowerShell, with the project dependencies installed, run
@@ -15,7 +17,7 @@ Open the printed audit.html path. The demo trains a small XGBoost classifier on 
 
 1. Check the selected model, attempt, primary metric, warnings and baseline. A baseline classifier is a separate comparison model. It is different from the TreeSHAP baseline.
 2. For each class margin or regression output, add the row's signed contributions to its TreeSHAP baseline. The result should equal the raw output. For example, a baseline of 0.2 plus contributions of 0.5 and -0.1 gives 0.6. For a binary logistic model, probability = 1 / (1 + exp(-0.6)), about 0.646. Contributions are in margin units, not percentage points. For multiclass, apply softmax to all reconstructed margins together.
-3. Global importance is the mean of absolute contributions over sampled rows. When several columns represent one original feature, sum their signed contributions for each row before taking absolute values. Large importance alone does not establish causality.
+3. Global importance averages absolute contributions, weighting sampled groups by their share of the test set. Error and boundary results describe selected cases only. When several columns represent one original feature, sum their signed contributions for each row before taking absolute values. Large importance alone does not establish causality.
 4. Read group loss as error rate for classification or mean absolute error for regression. Compare group loss to the overall final-test loss. The default review threshold is 0.10 absolute error rate or 10% of overall MAE. Weak segments flag larger losses. Fairness screening flags gaps in either direction. These descriptive thresholds are configurable, without statistical significance claims. Group labels are included only for explicitly requested columns with enough observations. Use approved categories only. No protected attribute is inferred.
 5. The class report compares training counts with final-test class support and recall. Duplicate screening compares the test rows to a sampled training reference, so it may miss repeats. Target matches and high numeric correlations are prompts for review. The final test should never be reused for tuning.
 
@@ -35,7 +37,7 @@ Supply the original PreparedDataset, current attempt's evaluation.json, and a tr
 
 The runner writes xai/<unique id>/ beside evaluation.json. Read explanation.json with Audit.model_validate_json. The status describes the explanation only. Review limitations for missing diagnostics. The reports are audit.md, audit.html and audit-print.html. manifest.json contains checksums for the saved files. Reports include row indices, feature names, group labels and supplied context. Keep them private. API registration and access control belong to the backend owner.
 
-TreeSHAP uses the fitted library's native contribution API. Reference rows are used only for duplicate checks. Fitted tree path statistics determine the explanation baseline. The test sample is uniform without replacement. The seed comes from Module 08. Direct estimators must use original named DataFrame inputs and their class name as selected_model. AutoGluon uses its own transformation and wrapper preprocessing. Leave Options.feature_map unset for automatic mapping. An explicit map must match the fitted lineage exactly, including order. Unverified feature orders, mixed transformations, unsupported models, stacked or weighted predictors and multi-child bags are unsupported. The AutoGluon trainer interface is version sensitive. Recheck after upgrades.
+TreeSHAP uses the fitted library's native contribution API. Reference rows are used only for duplicate checks. Fitted tree path statistics determine the explanation baseline. Automatic sampling explains every test row within budget, otherwise sampling by class or target range without replacement when feasible. The seed comes from Module 08. Direct estimators must use original named DataFrame inputs and their class name as selected_model. AutoGluon uses its own transformation and wrapper preprocessing. Leave Options.feature_map unset for automatic mapping. An explicit map must match the fitted lineage exactly, including order. Unverified feature orders, mixed transformations, unsupported models, stacked or weighted predictors and multi-child bags are unsupported. The AutoGluon trainer interface is version sensitive. Recheck after upgrades.
 
 ## Reproduce the tests
 In a fresh PowerShell terminal from the repository root

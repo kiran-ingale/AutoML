@@ -1,4 +1,5 @@
 import math
+from collections import Counter
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -9,6 +10,9 @@ Magnitude = Annotated[FiniteFloat, Field(ge=0)]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 ABS_TOL = 1e-4
 REL_TOL = 1e-5
+Strategy = Literal[
+    "full", "uniform", "stratified", "quantile", "group", "error", "boundary"
+]
 
 
 class Contract(BaseModel):
@@ -19,6 +23,10 @@ class Options(Contract):
     verification_mode: Literal["exploratory", "verified"] = "exploratory"
     background: int = Field(default=100, gt=0, le=2000)
     sample: int = Field(default=500, gt=0, le=2000)
+    sampling: Literal["auto"] | Strategy = "auto"
+    sampling_group: str | None = None
+    quantile_bins: int = Field(default=10, ge=2, le=50)
+    decision_threshold: float | None = Field(default=None, gt=0, lt=1)
     local: int = Field(default=10, ge=0, le=500)
     max_evaluation_rows: int = Field(default=100000, gt=0)
     max_source_rows: int = Field(default=1000000, gt=0)
@@ -34,6 +42,106 @@ class Options(Contract):
     gap: float = Field(default=0.1, gt=0, le=1)
     # An optional assertion against the fitted mapping, never a renaming rule.
     feature_map: dict[str, str] | None = None
+
+    @model_validator(mode="after")
+    def check_sampling(self):
+        if self.sampling == "group":
+            if (
+                not self.sampling_group
+                or self.sampling_group not in self.segments + self.protected
+            ):
+                raise ValueError(
+                    "Choose an explicitly approved segment or protected column for group sampling"
+                )
+        elif self.sampling_group is not None:
+            raise ValueError("sampling_group requires group sampling")
+        if self.decision_threshold is not None and self.sampling != "boundary":
+            raise ValueError("decision_threshold requires boundary sampling")
+        return self
+
+
+class Sampling(Contract):
+    """The i-th stratum ID and weight refer to the i-th explained row."""
+
+    strategy: Strategy
+    scope: Literal["final_test", "targeted"]
+    population: int = Field(gt=0)
+    breakdown: Literal["class", "quantile", "group", "all"]
+    counts: list[Annotated[int, Field(ge=0)]] = Field(min_length=1)
+    selected: list[Annotated[int, Field(ge=0)]]
+    stratum_ids: list[int]
+    weights: list[FiniteFloat] | None = None
+    note: str = ""
+
+    @property
+    def importance_column(self):
+        if self.scope == "targeted":
+            return f"mean_absolute_contribution_{self.strategy}_cases_only"
+        return "mean_absolute_contribution"
+
+    def check_design(self, opts, labels, n):
+        targeted = self.strategy in ("error", "boundary")
+        stratified = self.strategy in ("stratified", "quantile", "group")
+        if (self.scope == "targeted") != targeted:
+            raise ValueError("Incorrect explanation scope")
+        if opts.sampling == "auto":
+            if self.population <= opts.sample:
+                allowed = {"full"}
+            elif labels:
+                present = sum(total > 0 for total in self.counts)
+                allowed = {"uniform" if opts.sample < present else "stratified"}
+            else:
+                allowed = {"uniform" if opts.sample == 1 else "quantile"}
+        else:
+            allowed = {opts.sampling}
+        if self.strategy not in allowed or (
+            self.strategy == "full" and n != self.population
+        ):
+            raise ValueError("Sampling strategy differs from request")
+        if self.strategy == "boundary" and (
+            not labels or (len(labels) == 2) != (opts.decision_threshold is not None)
+        ):
+            raise ValueError("Invalid boundary configuration")
+        if self.strategy == "group":
+            valid = self.breakdown == "group" and len(self.counts) <= 30
+        elif labels:
+            valid = (
+                self.breakdown == "class"
+                and len(self.counts) == len(labels)
+                and self.strategy != "quantile"
+            )
+        elif self.strategy == "quantile":
+            valid = (
+                self.breakdown == "quantile" and len(self.counts) <= opts.quantile_bins
+            )
+        else:
+            valid = (
+                self.strategy != "stratified"
+                and self.breakdown == "all"
+                and len(self.counts) == 1
+            )
+        if (
+            not valid
+            or sum(self.counts) != self.population
+            or len(self.counts) != len(self.selected)
+        ):
+            raise ValueError("Invalid population breakdown")
+        if n != min(opts.sample, self.population) and not (
+            self.strategy == "error" and labels
+        ):
+            raise ValueError("Unexpected sample size")
+        if len(self.stratum_ids) != n or Counter(self.stratum_ids) != Counter(
+            dict(enumerate(self.selected))
+        ):
+            raise ValueError("Sample counts differ from selected rows")
+        for total, drawn in zip(self.counts, self.selected, strict=True):
+            if drawn > total or (stratified and total and not drawn):
+                raise ValueError("Invalid stratum coverage")
+        expected = None
+        if stratified:
+            expected = [self.counts[i] / self.selected[i] for i in self.stratum_ids]
+        if self.weights != expected:
+            raise ValueError("Invalid sampling weights")
 
 
 class Local(Contract):
@@ -111,7 +219,7 @@ class Provenance(Contract):
 
 
 class Audit(Contract):
-    schema_version: Literal[1, 2, 3] = 3
+    schema_version: Literal[1, 2, 3, 4] = 4
     run_id: UUID
     attempt_id: UUID
     model: str
@@ -128,6 +236,7 @@ class Audit(Contract):
     seed: int
     training_reference_indices: list[RowId] = []
     explained_indices: list[RowId] = []
+    sampling: Sampling | None = None
     feature_map: dict[str, str] = {}
     mapping_source: Literal["identity", "autogluon", "sklearn"] | None = None
     tree_spec: TreeSpec | None = None
@@ -183,11 +292,15 @@ class Audit(Contract):
         if len(set(train + test)) != len(train) + len(test):
             raise ValueError("Repeated or overlapping row IDs")
         if self.status != "completed":
-            if self.outputs or not self.reason.strip():
+            if self.outputs or not self.reason.strip() or self.sampling is not None:
                 raise ValueError("Incomplete results need a reason and no outputs")
             return self
         if self.method != "TreeSHAP" or self.reason or not test or not self.outputs:
             raise ValueError("Invalid completed explanation")
+        if self.schema_version >= 4:
+            if self.sampling is None:
+                raise ValueError("Missing sampling evidence")
+            self.sampling.check_design(self.options, self.class_labels, len(test))
         if not self.feature_map or not self.implementation or not self.scale:
             raise ValueError("Missing explanation metadata")
         titles = [output.label for output in self.outputs]

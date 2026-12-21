@@ -95,9 +95,74 @@ def individual_explanation(example, output, result, profile):
     return lines
 
 
+def sampling_summary(audit, result):
+    s = audit.sampling
+    n = len(audit.explained_indices)
+    yield f"We explained {n} of {s.population} final test rows ({n / s.population:.1%}). The reported model scores use the full test set."
+    if s.strategy == "full":
+        yield "Every test row is included."
+    elif s.strategy == "uniform":
+        yield "We chose rows at random. Small groups can be missed."
+    elif s.strategy == "error":
+        yield (
+            "We selected incorrect predictions."
+            if result.class_labels
+            else "We selected the largest absolute prediction errors."
+        )
+    elif s.strategy == "boundary":
+        if audit.options.decision_threshold is not None:
+            yield f"We selected rows where the probability of class {result.class_labels[1]} was closest to the supplied cutoff of {audit.options.decision_threshold:g}."
+        else:
+            yield "We selected rows with the smallest gap between the two highest class probabilities."
+    elif s.strategy == "group":
+        yield f"We sampled each group in the approved column {audit.options.sampling_group}. Group values are omitted from this summary."
+    elif s.strategy == "quantile":
+        yield "We sampled across ranges of the actual target, from low to high."
+    else:
+        yield "We sampled each class present in the test set."
+    if s.weights is not None:
+        yield "Each sampled row counts in proportion to how many test rows it represents. This keeps small groups from having too much influence on the average."
+    if s.note:
+        yield s.note
+    if s.breakdown == "group":
+        yield f"Covered {sum(v > 0 for v in s.selected)} of {len(s.counts)} groups."
+    elif s.breakdown != "all":
+        for i, (drawn, total) in enumerate(zip(s.selected, s.counts, strict=True)):
+            name = (
+                f"Class {result.class_labels[i]}"
+                if s.breakdown == "class"
+                else f"Target range {i + 1}"
+            )
+            yield f"{name} — {drawn} of {total} test rows included."
+    yield f"Random seed {audit.seed}. We used {len(audit.training_reference_indices)} training rows only to check for repeats. The starting score comes from the fitted trees."
+    yield "Individual examples and dot charts use selected rows without weighting. They may differ from the overall pattern."
+
+
 def warnings(audit, result):
     """Return title, explanation and actions only for evidence-supported flags."""
     items = []
+    if audit.sampling and audit.sampling.scope == "targeted":
+        items.append(
+            (
+                "These explanations cover selected cases only",
+                "The factors below describe the chosen cases. They can give a misleading picture of typical predictions.",
+                ["Run automatic sampling for an overview of the whole test set."],
+            )
+        )
+    elif (
+        audit.sampling
+        and audit.sampling.breakdown == "class"
+        and 0 in audit.sampling.selected
+    ):
+        items.append(
+            (
+                "Some classes have no examples in the explanation",
+                "Factors for these classes may be hard to interpret without examples of their true outcomes.",
+                [
+                    "Check the test class counts and use a larger stratified sample where possible."
+                ],
+            )
+        )
     if audit.status != "completed":
         items.append(
             (

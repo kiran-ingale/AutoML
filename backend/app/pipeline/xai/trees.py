@@ -47,7 +47,7 @@ def resolve(model, X, engine, name):
     return wrapper.model, transformed
 
 
-def explain(audit, model, X, predictions, labels):
+def explain(audit, model, X, predictions, labels, weights=None):
     tree, frame = resolve(model, X, audit.engine, audit.model)
     spec = inspect_tree(tree, audit.engine, labels)
     package = spec.library
@@ -136,7 +136,10 @@ def explain(audit, model, X, predictions, labels):
         reconstructed = values[:, k, -1] + sum(grouped.values())
         if not np.allclose(reconstructed, raw[:, k], atol=ABS_TOL, rtol=REL_TOL):
             raise ValueError("Grouped contributions do not reconstruct the raw score")
-        importance = {c: float(np.abs(v).mean()) for c, v in grouped.items()}
+        # Only the population estimate is weighted. Local scores stay in model units.
+        importance = {
+            c: float(np.average(np.abs(v), weights=weights)) for c, v in grouped.items()
+        }
         examples = [
             Local(
                 row_index=int(row),

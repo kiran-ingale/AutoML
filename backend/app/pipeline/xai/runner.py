@@ -16,8 +16,10 @@ from backend.app.schemas.evaluation import EvaluationArtifact
 from .capabilities import Unsupported, inspect_tree
 from .contracts import Audit, Options, SourceReference
 from .diagnostics import diagnose
+from .input_validation import AlignmentError, check_limits, check_prepared
 from .provenance import EvidenceError, learner_evidence, prediction_fingerprint, record
 from .report import persist
+from .sampling import select_rows
 from .trees import explain, resolve
 
 
@@ -42,10 +44,6 @@ def versions():
         except PackageNotFoundError:
             pass
     return result
-
-
-class AlignmentError(ValueError):
-    """An input mismatch with a safe, user-facing description."""
 
 
 def verify(a, p, r):
@@ -265,43 +263,22 @@ def run_audit(
         )
     summary = None
     try:
-        if len(r.class_labels or []) > opts.max_outputs:
-            raise Unsupported(
-                "Class count exceeds max_outputs; increase the limit explicitly."
-            )
-        if (
-            len(prepared.X_train_raw) + len(prepared.X_validation_raw)
-            > opts.max_source_rows
-        ):
-            raise Unsupported(
-                "Source row limit exceeded; increase max_source_rows explicitly."
-            )
-        if len(prepared.X_validation_raw) > opts.max_evaluation_rows:
-            raise Unsupported(
-                "Final-test row limit exceeded; increase max_evaluation_rows explicitly."
-            )
-        if prepared.X_train_raw.shape[1] > opts.max_features:
-            raise Unsupported(
-                "Feature limit exceeded; increase max_features explicitly."
-            )
-        values = (
-            min(opts.sample, len(prepared.X_validation_raw))
-            * prepared.X_train_raw.shape[1]
-            * max(1, len(r.class_labels or []))
+        train, test = prepared.X_train_raw, prepared.X_validation_raw
+        check_limits(
+            opts,
+            r,
+            max(prepared.summary.original_rows, len(train) + len(test)),
+            max(train.shape[1], test.shape[1]),
         )
-        if values > opts.max_contribution_values:
-            raise Unsupported(
-                "Contribution budget exceeded; reduce sample size or raise the budget explicitly."
-            )
         if path.parent.parent.name == "attempts" and (
             path.parent.name != str(ev.attempt_id)
             or path.parents[2].name != str(ev.run_id)
         ):
             raise ValueError("Identity mismatch")
         verify(a, prepared, r)
+        a.limitations.extend(check_prepared(prepared, r))
         record(a, prepared, model_artifact, source_reference)
         summary = prepared.summary.model_dump(mode="json")
-        train, test = prepared.X_train_raw, prepared.X_validation_raw
         reference = train.sample(
             n=min(opts.background, len(train)), random_state=a.seed
         )
@@ -340,8 +317,8 @@ def run_audit(
                 a.status = "failed"
                 a.reason = "Predictor verification failed."
         else:
-            positions = np.random.default_rng(a.seed).choice(
-                len(test), min(opts.sample, len(test)), replace=False
+            positions, a.sampling = select_rows(
+                opts, a.seed, test, prepared.y_validation, pred, prob, r.class_labels
             )
             X = test.iloc[positions]
             explain(
@@ -350,9 +327,10 @@ def run_audit(
                 X,
                 (prob if prob is not None else pred)[positions],
                 r.class_labels,
+                a.sampling.weights,
             )
             a.limitations.append(
-                "Native TreeSHAP uses fitted tree path counts. Training reference rows are for duplicate screening only. Uniform samples can miss rare groups."
+                "Native TreeSHAP uses fitted tree path counts. Training reference rows are for duplicate screening only."
             )
             # Recheck the assembled result while failures can still be isolated.
             a = Audit.model_validate(a.model_dump())
@@ -371,6 +349,7 @@ def run_audit(
     if a.status != "completed":
         a.outputs = []
         a.explained_indices = []
+        a.sampling = None
     return persist(
         path.parent,
         a,

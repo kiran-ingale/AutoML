@@ -9,7 +9,13 @@ from uuid import uuid4
 
 from .contracts import Audit
 from .report_contracts import ReportContext, score_rows
-from .report_language import class_name, individual_explanation, overview, warnings
+from .report_language import (
+    class_name,
+    individual_explanation,
+    overview,
+    sampling_summary,
+    warnings,
+)
 
 STYLE = """
 body{max-width:960px;margin:2em auto;padding:0 1em;font:16px/1.6 system-ui;color:#16354b;overflow-wrap:anywhere}
@@ -164,7 +170,16 @@ def render_reports(a, ev, context):
             md.append("- " + action)
         html.append("</ul></aside>")
 
-    section("Which factors influenced the model?")
+    if a.sampling:
+        section("Which rows did we explain?")
+        for text in sampling_summary(a, r):
+            line(text)
+    targeted = a.sampling and a.sampling.scope == "targeted"
+    section(
+        "Which factors influenced these selected cases?"
+        if targeted
+        else "Which factors influenced the model?"
+    )
     line(
         "Longer importance bars show factors with larger average influence on the explained predictions. They do not show whether the factor increases or decreases every prediction, and they do not establish cause and effect."
     )
@@ -195,7 +210,11 @@ def render_reports(a, ev, context):
         section("Factors for " + label)
         ordered = sorted(output.importance.items(), key=lambda item: -item[1])
         line(
-            "The most influential factors were "
+            (
+                "For these selected cases, the most influential factors were "
+                if targeted
+                else "The most influential factors were "
+            )
             + ", ".join(name for name, _ in ordered[:3])
             + "."
         )
@@ -272,18 +291,32 @@ def render_reports(a, ev, context):
     line(
         f"Source verification {a.provenance.source_status}. Predictor identity {a.provenance.predictor_identity}."
     )
-    block(
-        a.model_dump(
-            mode="json",
-            exclude={
-                "findings",
-                "outputs",
-                "limitations",
-                "training_reference_indices",
-                "explained_indices",
-            },
-        )
+    evidence = a.model_dump(
+        mode="json",
+        exclude={
+            "findings",
+            "outputs",
+            "limitations",
+            "training_reference_indices",
+            "explained_indices",
+            "sampling",
+        },
     )
+    if a.schema_version < 4:
+        # Version 3 reports must still reproduce byte for byte.
+        for key in (
+            "sampling",
+            "sampling_group",
+            "quantile_bins",
+            "decision_threshold",
+        ):
+            evidence["options"].pop(key)
+    elif a.sampling:
+        hidden = {"stratum_ids", "weights"}
+        if a.sampling.breakdown == "group":
+            hidden.update({"counts", "selected"})
+        evidence["sampling"] = a.sampling.model_dump(exclude=hidden)
+    block(evidence)
     html.append("</details>")
     content = "\n".join(html)
     header = (

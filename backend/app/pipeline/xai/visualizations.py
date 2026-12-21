@@ -12,8 +12,14 @@ import numpy as np
 def render(folder, audit, features=None, target=None):
     folder.mkdir(exist_ok=True)
     images = []
+    design = audit.sampling
+    targeted = design and design.scope == "targeted"
 
     def save(fig, name):
+        if targeted and name.startswith(
+            ("importance_", "beeswarm_", "waterfall_", "dependence_")
+        ):
+            fig.suptitle(f"Selected {design.strategy} cases only", color="#b00020")
         fig.tight_layout()
         fig.savefig(folder / name, dpi=140, bbox_inches="tight")
         plt.close(fig)
@@ -23,7 +29,8 @@ def render(folder, audit, features=None, target=None):
         "w", newline="", encoding="utf-8"
     ) as stream:
         writer = csv.writer(stream)
-        writer.writerow(["output", "feature", "mean_absolute_contribution"])
+        column = design.importance_column if design else "mean_absolute_contribution"
+        writer.writerow(["output", "feature", column])
         for k, output in enumerate(audit.outputs):
             ordered = sorted(output.importance, key=output.importance.get, reverse=True)
             writer.writerows((output.label, c, output.importance[c]) for c in ordered)
