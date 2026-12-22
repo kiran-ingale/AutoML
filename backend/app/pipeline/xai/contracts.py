@@ -43,6 +43,8 @@ class Options(Contract):
     individual_examples: Literal["ask", "include", "exclude"] = "ask"
     segments: list[str] = Field(default_factory=list, max_length=20)
     protected: list[str] = Field(default_factory=list, max_length=20)
+    entity_column: str | None = Field(default=None, min_length=1)
+    time_column: str | None = Field(default=None, min_length=1)
     minimum_group: int = Field(default=20, ge=2)
     gap: float = Field(default=0.1, gt=0, le=1)
     # An optional assertion against the fitted mapping, never a renaming rule.
@@ -309,7 +311,7 @@ class Provenance(Contract):
 
 
 class Audit(Contract):
-    schema_version: Literal[1, 2, 3, 4, 5, 6] = 6
+    schema_version: Literal[1, 2, 3, 4, 5, 6, 7] = 7
     predicted_labels: list[str] = []
     run_id: UUID
     attempt_id: UUID

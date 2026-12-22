@@ -289,6 +289,16 @@ def render_reports(a, ev, context):
         summary_lines = list(risk_summary(a))
         if summary_lines:
             section("Where did the model make mistakes?")
+            if a.schema_version >= 7 and any(f.kind == "fairness" for f in a.findings):
+                line(
+                    "Selection rate means how often the model predicts a class. Precision measures how often those predictions are correct. True positive rate measures how many actual cases it finds. False positive rate measures how often it assigns that class to other cases."
+                )
+            if a.schema_version >= 7 and any(
+                "holm_p" in f.measures for f in a.findings
+            ):
+                line(
+                    "We compare each group with the remaining eligible rows. A positive difference means a higher value in the group. The review threshold flags the size of a difference. An adjusted p-value of 0.05 or less flags statistical evidence after allowing for multiple checks. The ranges describe individual comparisons."
+                )
             line(
                 "These checks use the full test set. Small groups can give uncertain estimates. A difference alone cannot establish unfairness."
             )
@@ -459,6 +469,9 @@ def render_reports(a, ev, context):
             "predicted_labels",
         },
     )
+    if a.schema_version < 7:
+        evidence["options"].pop("entity_column")
+        evidence["options"].pop("time_column")
     if a.schema_version < 6:
         evidence["options"].pop("report_level")
     if a.schema_version < 5:

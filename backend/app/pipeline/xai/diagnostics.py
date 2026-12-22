@@ -4,16 +4,14 @@ import numpy as np
 import pandas as pd
 
 from .contracts import Finding
-
-
-def wilson(successes, n):
-    """Two-sided 95% Wilson interval for one proportion, including 0 and 1."""
-    z = 1.959963984540054
-    p = successes / n
-    scale = 1 + z * z / n
-    centre = (p + z * z / (2 * n)) / scale
-    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / scale
-    return max(0.0, centre - half), min(1.0, centre + half)
+from .fairness import (
+    adjust_findings,
+    class_rates,
+    mae_difference,
+    rate_difference,
+    wilson,
+)
+from .leakage import check_partitions, check_proxies
 
 
 def class_checks(add, prepared, pred, labels):
@@ -123,6 +121,7 @@ def leakage_checks(add, a, prepared, pred, labels):
             (not labels or len(labels) == 2)
             and pd.api.types.is_numeric_dtype(s)
             and pd.api.types.is_numeric_dtype(target)
+            and target[s.notna()].nunique() > 1
         ):
             corr = s.corr(target)
             if abs(corr) >= 0.98:
@@ -170,6 +169,8 @@ def group_checks(add, a, test, y, pred, labels):
     loss = (pred != y).astype(float) if labels else np.abs(pred - y.astype(float))
     metric = "error rate" if labels else "mean absolute error"
     overall = float(loss.mean())
+    rate_budget = 500
+    skipped_groups = 0
     for kind, columns in [("segment", opts.segments), ("fairness", opts.protected)]:
         if not columns:
             a.limitations.append(f"No {kind} columns supplied. No assessment.")
@@ -212,9 +213,16 @@ def group_checks(add, a, test, y, pred, labels):
                 }
                 if labels:
                     low, high = wilson(values.sum(), n)
-                    stats.update(error_low=low, error_high=high)
+                    stats.update(
+                        error_low=low,
+                        error_high=high,
+                        **rate_difference(
+                            int(values.sum()), n, int(loss[other].sum()), rest
+                        ),
+                    )
                 else:
                     stats["mae_standard_error"] = values.std(ddof=1) / np.sqrt(n)
+                    stats.update(mae_difference(values, loss[other]))
                 display = "(missing)" if pd.isna(group) else str(group)
                 name = f"{column}={display}"
                 add(
@@ -223,40 +231,19 @@ def group_checks(add, a, test, y, pred, labels):
                     n,
                     **stats,
                 )
-                if kind == "fairness" and labels and len(labels) == 2:
-                    # Do not report rates based on a tiny denominator.
-                    positive = labels[1]
-                    for rate, mask in [
-                        ("true positive rate", y == positive),
-                        ("false positive rate", y != positive),
-                    ]:
-                        local = mask.copy()
-                        local[other] = False
-                        comparison = mask & other
-                        size = int(local.sum())
-                        if min(size, comparison.sum()) < opts.minimum_group:
-                            add(
-                                "limitation",
-                                f"{column} {rate} suppressed for low support.",
-                                size,
-                                minimum=opts.minimum_group,
-                            )
-                            continue
-                        hits = int((pred[local] == positive).sum())
-                        low, high = wilson(hits, size)
-                        baseline = np.mean(pred[comparison] == positive)
-                        add(
-                            kind,
-                            f"{name}, {rate} for class {positive} versus remaining eligible rows",
-                            size,
-                            group_rate=hits / size,
-                            other_rate=baseline,
-                            other_rows=comparison.sum(),
-                            rate_low=low,
-                            rate_high=high,
-                            gap=hits / size - baseline,
-                            threshold=opts.gap,
-                        )
+                if kind == "fairness" and labels:
+                    cost = 4 if len(labels) == 2 else 4 * len(labels)
+                    if cost > rate_budget:
+                        skipped_groups += 1
+                        continue
+                    rate_budget -= cost
+                    class_rates(add, opts, column, name, other, y, pred, labels)
+    if skipped_groups:
+        add(
+            "limitation",
+            f"Class-specific checks reached the work limit. {skipped_groups} groups only received overall comparisons.",
+            len(test),
+        )
 
 
 def diagnose(a, prepared, reference, pred, labels):
@@ -275,6 +262,9 @@ def diagnose(a, prepared, reference, pred, labels):
         run("class performance", class_checks, prepared, pred, labels)
     run("duplicate screening", duplicate_checks, a, prepared, reference)
     run("leakage", leakage_checks, a, prepared, pred, labels)
+    run("partition overlap", check_partitions, a, prepared)
+    if labels:
+        run("class proxies", check_proxies, a, prepared)
     if pred is None:
         a.limitations.append(
             "No verified row predictions. Group performance unavailable."
@@ -289,7 +279,8 @@ def diagnose(a, prepared, reference, pred, labels):
         pred,
         labels,
     )
+    run("multiple comparisons", lambda _: adjust_findings(a.findings))
     if a.options.segments or a.options.protected:
         a.limitations.append(
-            "Groups are compared with all remaining eligible test rows. Review thresholds are descriptive. Multiple comparisons can generate chance flags. Rate intervals use the 95% Wilson method. Regression reports the standard error of the group mean absolute error. Both assume independent rows."
+            "Groups are compared with all remaining eligible test rows. Review thresholds are descriptive. Rate gaps use 95% Newcombe intervals and two-sided Fisher tests. Mean absolute error gaps use approximate Welch intervals and tests when variance permits. Intervals are per comparison. Holm adjustment covers all available group tests together. These checks assume independent rows."
         )

@@ -72,6 +72,24 @@ def assess(audit, result, route):
         if title == "The supplied evidence does not match this run":
             level = "Critical"
         add(level, title, explanation, *actions)
+    if audit.schema_version >= 7:
+        for note in audit.limitations:
+            if note.startswith(
+                (
+                    "Requested entity",
+                    "Requested time",
+                    "Time check unavailable",
+                    "Insufficient nonmissing",
+                    "Proxy screening reached",
+                    "Too few training examples",
+                )
+            ):
+                add(
+                    "Caution",
+                    "Leakage screening was limited",
+                    note,
+                    "Review column names, data types and sample coverage with the data owner.",
+                )
 
     key = result.primary_metric
     metric = next(row for row in result.leaderboard if row.selected).metrics[key]

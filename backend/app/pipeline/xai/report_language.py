@@ -205,6 +205,27 @@ def ranking_summary(ranking, repeats):
     )
 
 
+def gap_summary(measures):
+    if "holm_p" not in measures:
+        return " The data did not support an adjusted comparison. Review the observed difference directly."
+    scale, unit = (
+        (100, "percentage points") if "events" in measures else (1, "target units")
+    )
+    gap = measures["gap"] * scale
+    low = measures["gap_low"] * scale
+    high = measures["gap_high"] * scale
+    evidence = (
+        "The difference warrants follow-up after accounting for multiple checks."
+        if measures["holm_p"] <= 0.05
+        else "The statistical evidence is inconclusive after accounting for multiple checks."
+    )
+    return (
+        f" The difference (group minus remaining rows) is {gap:+.3g} {unit}. "
+        f"The 95% range for this difference is {low:.3g} to {high:.3g} {unit}. "
+        f"{evidence} Adjusted p-value {measures['holm_p']:.3g} across {int(measures['comparisons'])} checks."
+    )
+
+
 def risk_summary(audit):
     for finding in audit.findings:
         m = finding.measures
@@ -226,6 +247,8 @@ def risk_summary(audit):
                 description = f"{m['group_loss']:.1%} compared with {m['other_loss']:.1%}. Estimated 95% range for this group {m['error_low']:.1%} to {m['error_high']:.1%}."
             else:
                 description = f"{m['group_loss']:.3g} compared with {m['other_loss']:.3g} target units. Standard error for this group {m['mae_standard_error']:.3g}."
+            if audit.schema_version >= 7:
+                description += gap_summary(m)
             yield f"{finding.detail}. {finding.rows} versus {int(m['other_rows'])} eligible rows. {description}"
 
 
@@ -372,11 +395,20 @@ def warnings(audit, result):
             if flagged:
                 items.append(
                     (
-                        "Performance differs for a group",
+                        "Prediction rates differ for a group"
+                        if audit.schema_version >= 7 and "group_rate" in measures
+                        else "Performance differs for a group",
                         f"A group crossed the configured review threshold on {finding.rows} test examples. This alone does not establish bias. "
-                        + finding.detail,
+                        + finding.detail
+                        + (
+                            "." + gap_summary(measures)
+                            if audit.schema_version >= 7 and "other_rows" in measures
+                            else ""
+                        ),
                         [
-                            "Inspect the group sample size and recorded error difference.",
+                            "Check both sample sizes and which rows count toward this rate."
+                            if audit.schema_version >= 7 and "group_rate" in measures
+                            else "Inspect the group sample size and recorded error difference.",
                             "Ask the model owner to check representative data before relying on this group's predictions.",
                         ],
                     )

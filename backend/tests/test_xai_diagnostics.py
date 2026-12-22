@@ -81,7 +81,11 @@ def test_disjoint_groups_and_conditioned_rates():
     assert segment[0].measures["gap"] == 9 / 24
     assert segment[0].measures["overall_loss"] == 9 / 48
     assert segment[1].measures["gap"] == -9 / 24
-    rates = [f for f in a.findings if "group_rate" in f.measures]
+    rates = [
+        f
+        for f in a.findings
+        if "group_rate" in f.measures and "positive rate" in f.detail
+    ]
     assert len(rates) == 4
     assert all(f.rows == 12 and f.measures["other_rows"] == 12 for f in rates)
     assert (
@@ -95,8 +99,11 @@ def test_disjoint_groups_and_conditioned_rates():
 def test_small_denominators_suppressed_even_when_group_is_large():
     p, pred = split()
     a = findings(p, pred, [0, 1], protected=["group"], minimum_group=20)
-    assert sum(f.kind == "fairness" for f in a.findings) == 2
-    assert all("group_rate" not in f.measures for f in a.findings)
+    assert sum(f.kind == "fairness" for f in a.findings) == 4
+    assert all(
+        "group_rate" not in f.measures or "selection rate" in f.detail
+        for f in a.findings
+    )
     assert any("positive rate suppressed" in f.detail for f in a.findings)
 
 
