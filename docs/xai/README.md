@@ -9,6 +9,8 @@ Follow [Phase 3 walkthrough](phase-3.md) for unfamiliar datasets, sample selecti
 Read the [Phase 4 guide](phase-4.md) for ranking stability, diagnostic warnings and reproducible experiments. Schema 5 adds resampling evidence and preserves earlier report verification. See the [24 experiment results](phase-4-results.md).
 
 ## Run a first example
+
+See the [Phase 5 guide](phase-5.md) for summary, standard and detailed reports, model comparisons, warning priorities and individual prediction explanations.
 From the repository root in PowerShell, with the project dependencies installed, run
 
     .\.venv\Scripts\python.exe -m backend.app.pipeline.xai.demo

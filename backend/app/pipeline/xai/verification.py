@@ -5,6 +5,7 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
+from .decision_support import assess
 from .provenance import preprocessing_fingerprint
 from .report import render_reports
 from .report_contracts import ReportContext, score_rows
@@ -134,6 +135,13 @@ def verify_rendering(folder, manifest, audit, ev):
     )
     if context.scores != score_rows(ev.result):
         raise ValueError("Model scores differ from the original evaluation")
+    if audit.schema_version >= 6:
+        if context.renderer_version != 2 or context.decision != assess(
+            audit, ev.result, context.route
+        ):
+            raise ValueError("Decision guidance differs from the audit evidence")
+    elif context.renderer_version != 1 or context.decision is not None:
+        raise ValueError("Unexpected guidance on legacy report")
     if (
         context.summary is not None
         and preprocessing_fingerprint(context.summary)

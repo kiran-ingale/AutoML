@@ -332,6 +332,11 @@ def run_audit(
                 a.sampling.weights,
             )
             a.stability = check_stability(a, contributions)
+            if r.class_labels:
+                names = {label: str(label) for label in r.class_labels}
+                a.predicted_labels = [
+                    names[value] for value in pred[positions[: opts.local]].tolist()
+                ]
             del contributions
             a.limitations.append(
                 "Native TreeSHAP uses fitted tree path counts. Training reference rows are for duplicate screening only."
@@ -355,6 +360,7 @@ def run_audit(
         a.explained_indices = []
         a.sampling = None
         a.stability = None
+        a.predicted_labels = []
     return persist(
         path.parent,
         a,

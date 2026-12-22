@@ -37,8 +37,27 @@ def score_rows(result):
     return rows
 
 
+class Notice(Contract):
+    severity: Literal["Critical", "Warning", "Caution", "Information"]
+    title: str
+    explanation: str
+    actions: list[str] = Field(min_length=1)
+
+
+class Decision(Contract):
+    assessment: Literal[
+        "Investigate high-risk findings",
+        "Insufficient evidence",
+        "Requires additional validation",
+        "Suitable for further experimentation",
+    ]
+    comparison: list[str]
+    notices: list[Notice]
+
+
 class ReportContext(Contract):
-    renderer_version: Literal[1] = 1
+    renderer_version: Literal[1, 2] = 1
+    decision: Decision | None = None
     summary: dict[str, JsonValue] | None
     profile: dict[str, JsonValue] | None
     route: dict[str, JsonValue] | None

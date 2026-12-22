@@ -1,5 +1,7 @@
 """Evidence-based wording shared by screen, Markdown and print reports."""
 
+from scipy.special import expit, softmax
+
 
 def class_name(label, result, profile):
     names = (profile or {}).get("class_names")
@@ -19,9 +21,10 @@ def overview(audit, result, summary, profile, route):
         if isinstance(purpose, str) and purpose.strip()
         else f"The model predicts the column called '{result.target_column}'. Its real-world purpose was not supplied."
     )
-    lines.append(
-        f"It was checked on {result.split.test_rows} test examples kept separate from training."
-    )
+    if audit.schema_version < 6:
+        lines.append(
+            f"It was checked on {result.split.test_rows} test examples kept separate from training."
+        )
     selected = next(entry for entry in result.leaderboard if entry.selected)
     accuracy = selected.metrics.get("accuracy")
     error = selected.metrics.get("mean_absolute_error")
@@ -42,6 +45,15 @@ def overview(audit, result, summary, profile, route):
         lines.append(
             "Read the recorded metrics below; no simple accuracy or average-error summary is available."
         )
+    if audit.schema_version >= 6:
+        if summary:
+            lines.append(
+                f"Preparation removed {len(summary.get('dropped_constant_columns', []))} constant columns and excluded {summary.get('rows_without_target', 0)} rows without a target."
+            )
+        lines.append(
+            "Suitability for your use has not been established. Check the cost of mistakes and define acceptable error rates before deployment."
+        )
+        return lines
     rationale = (route or {}).get("rationale") or (route or {}).get("reason")
     lines.append(
         f"The supplied reason for choosing this model was {rationale}"
@@ -59,6 +71,24 @@ def overview(audit, result, summary, profile, route):
         "Suitability for your use has not been established. Compare the errors and limitations with your requirements and the consequences of a wrong prediction."
     )
     return lines
+
+
+def prediction_text(audit, result, profile, index):
+    if result.class_labels is None:
+        value = audit.outputs[0].examples[index].output
+        return f"The predicted value of {result.target_column} was {value:.5g} target units."
+    scores = [o.examples[index].output for o in audit.outputs]
+    if audit.tree_spec.link == "sigmoid":
+        p = expit(scores[0])
+        probabilities = [1 - p, p]
+    else:
+        probabilities = softmax(scores)
+    label = audit.predicted_labels[index]
+    probability = probabilities[audit.class_labels.index(label)]
+    return (
+        f"The model predicted {class_name(label, result, profile)} and assigned it a probability of {probability:.2%}. "
+        "This is the model’s estimate. Its accuracy at this probability level requires a separate calibration check."
+    )
 
 
 def individual_explanation(example, output, result, profile):

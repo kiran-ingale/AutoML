@@ -21,6 +21,7 @@ class Contract(BaseModel):
 
 
 class Options(Contract):
+    report_level: Literal["summary", "standard", "detailed"] = "detailed"
     verification_mode: Literal["exploratory", "verified"] = "exploratory"
     background: int = Field(default=100, gt=0, le=2000)
     sample: int = Field(default=500, gt=0, le=2000)
@@ -308,7 +309,8 @@ class Provenance(Contract):
 
 
 class Audit(Contract):
-    schema_version: Literal[1, 2, 3, 4, 5] = 5
+    schema_version: Literal[1, 2, 3, 4, 5, 6] = 6
+    predicted_labels: list[str] = []
     run_id: UUID
     attempt_id: UUID
     model: str
@@ -362,6 +364,8 @@ class Audit(Contract):
     def check_evaluation_labels(self, labels):
         """Compare saved output identities to the evaluation's ordered labels."""
         if self.status != "completed":
+            if self.predicted_labels:
+                raise ValueError("Local predictions require completed explanations")
             return
         expected = None if labels is None else list(map(str, labels))
         if self.schema_version >= 2 and self.class_labels != expected:
@@ -390,6 +394,17 @@ class Audit(Contract):
         if self.method != "TreeSHAP" or self.reason or not test or not self.outputs:
             raise ValueError("Invalid completed explanation")
         if self.schema_version >= 4:
+            if self.schema_version >= 6:
+                expected = (
+                    min(len(test), self.options.local) if self.class_labels else 0
+                )
+                if len(self.predicted_labels) != expected or any(
+                    label not in (self.class_labels or [])
+                    for label in self.predicted_labels
+                ):
+                    raise ValueError(
+                        "Local predictions differ from explanation classes or count"
+                    )
             if self.sampling is None:
                 raise ValueError("Missing sampling evidence")
             self.sampling.check_design(self.options, self.class_labels, len(test))
