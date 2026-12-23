@@ -5,6 +5,7 @@ import json
 from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 from uuid import uuid4
 
 from .contracts import Audit
@@ -71,6 +72,7 @@ def persist(
         def write(name, content):
             (folder / name).write_text(content, encoding="utf-8", newline="\n")
 
+        started = perf_counter()
         images = []
         if plots and a.outputs:
             if len(a.outputs) > a.options.plot_outputs:
@@ -88,6 +90,8 @@ def persist(
                     item.rename(folder / item.name)
             except Exception as exc:  # noqa: BLE001 - optional charts preserve evaluation
                 a.limitations.append(f"Charts incomplete ({type(exc).__name__}).")
+        if a.performance is not None:
+            a.performance.seconds["charts"] = perf_counter() - started
         write("explanation.json", a.model_dump_json(indent=2))
         context = ReportContext(
             renderer_version=2 if a.schema_version >= 6 else 1,
@@ -203,6 +207,27 @@ def render_reports(a, ev, context):
     )
     if a.provenance.metrics_reproduced and not decision:
         line("We reproduced the selected model and baseline scores on the test rows.")
+    if a.schema_version >= 8 and a.performance:
+        perf = a.performance
+        if not brief:
+            section("How much work did this analysis need?")
+        if a.status == "completed":
+            line(
+                f"Explained {len(a.explained_indices)} of {a.sampling.population} test rows in {perf.batches} batches of up to {perf.batch_rows} rows."
+            )
+            if perf.sample_limit < a.options.sample:
+                line(
+                    f"Resource limits reduced the requested sample from {a.options.sample} to {perf.sample_limit}. Review coverage or increase the budget."
+                )
+            if not brief:
+                line(
+                    f"Estimated contribution arrays used {perf.array_bytes:,} bytes. This estimate excludes the model, data preparation and other process memory."
+                )
+        if not brief:
+            line(
+                "Measured seconds by step (excluding report writing). "
+                + ", ".join(f"{k} {v:.4f}" for k, v in perf.seconds.items())
+            )
     section("Warnings and suggested actions")
     if decision:
         alerts = [
@@ -469,6 +494,17 @@ def render_reports(a, ev, context):
             "predicted_labels",
         },
     )
+    if a.schema_version < 8:
+        evidence.pop("performance", None)
+        for key in (
+            "max_class_rate_checks",
+            "max_proxy_cells",
+            "batch_size",
+            "adaptive_sample",
+            "max_array_bytes",
+            "max_analysis_seconds",
+        ):
+            evidence["options"].pop(key)
     if a.schema_version < 7:
         evidence["options"].pop("entity_column")
         evidence["options"].pop("time_column")

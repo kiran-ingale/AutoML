@@ -10,6 +10,7 @@ from sklearn.preprocessing import OneHotEncoder
 from .capabilities import Unsupported, inspect_tree
 from .contracts import ABS_TOL, REL_TOL, Local, Output
 from .feature_mapping import verified_mapping
+from .performance import batch_plan
 from .provenance import check_learner
 
 
@@ -47,7 +48,7 @@ def resolve(model, X, engine, name):
     return wrapper.model, transformed
 
 
-def explain(audit, model, X, predictions, labels, weights=None):
+def explain(audit, model, X, predictions, labels, weights=None, timer=None):
     tree, frame = resolve(model, X, audit.engine, audit.model)
     spec = inspect_tree(tree, audit.engine, labels)
     package = spec.library
@@ -62,6 +63,7 @@ def explain(audit, model, X, predictions, labels, weights=None):
         raise Unsupported(
             "Transformed features exceed the configured contribution budget."
         )
+    booster = None
     if package == "xgboost":
         booster = tree.get_booster() if hasattr(tree, "get_booster") else tree
         names = booster.feature_names
@@ -73,6 +75,84 @@ def explain(audit, model, X, predictions, labels, weights=None):
     mapping, source = verified_mapping(
         model, audit.engine, X, frame, names, audit.options.feature_map
     )
+    count = len(labels) if spec.link == "softmax" else 1
+    keys = list(dict.fromkeys(mapping[col] for col in cols))
+    try:
+        batch, size = batch_plan(audit.options, len(X), len(cols), count, len(keys))
+    except ValueError as exc:
+        raise Unsupported(str(exc)) from exc
+    perf = audit.performance
+    perf.batch_rows = batch
+    perf.array_bytes = size
+    audit.scale = (
+        "raw class margin (before probability conversion)"
+        if labels is not None
+        else "target units"
+    )
+    # Keep one grouped array for stability. Native buffers live for one slice only.
+    contributions = [{key: np.empty(len(X)) for key in keys} for _ in range(count)]
+    examples = [[] for _ in range(count)]
+    residuals = np.zeros(count)
+    for offset in range(0, len(X), batch):
+        if timer:
+            timer.check()
+        part = slice(offset, min(offset + batch, len(X)))
+        raw, values, titles = _native(
+            tree, booster, frame.iloc[part], spec, labels, predictions[part]
+        )
+        for k, grouped in enumerate(contributions):
+            for v in grouped.values():
+                v[part] = 0
+            for j, col in enumerate(cols):
+                grouped[mapping[col]][part] += values[:, k, j]
+            reconstructed = values[:, k, -1] + sum(v[part] for v in grouped.values())
+            if not np.allclose(reconstructed, raw[:, k], atol=ABS_TOL, rtol=REL_TOL):
+                raise ValueError(
+                    "Grouped contributions do not reconstruct the raw score"
+                )
+            residuals[k] = max(
+                residuals[k], np.max(np.abs(values[:, k].sum(axis=1) - raw[:, k]))
+            )
+            for i in range(offset, min(part.stop, audit.options.local)):
+                examples[k].append(
+                    Local(
+                        row_index=int(X.index[i]),
+                        baseline=values[i - offset, k, -1],
+                        output=raw[i - offset, k],
+                        contributions={c: v[i] for c, v in grouped.items()},
+                    )
+                )
+        del raw, values
+        perf.batches += 1
+        if timer:
+            timer.check()
+    outputs = []
+    for k, title in enumerate(titles):
+        importance = {
+            c: float(np.average(np.abs(v), weights=weights))
+            for c, v in contributions[k].items()
+        }
+        outputs.append(
+            Output(
+                label=str(title),
+                importance=importance,
+                examples=examples[k],
+                max_residual=residuals[k],
+            )
+        )
+    audit.tree_spec = spec
+    audit.class_labels = None if labels is None else list(map(str, labels))
+    audit.feature_map = mapping
+    audit.mapping_source = source
+    audit.explained_indices = X.index.tolist()
+    audit.outputs = outputs
+    audit.reason = ""
+    audit.status = "completed"
+    return contributions
+
+
+def _native(tree, booster, frame, spec, labels, predictions):
+    package = spec.library
     if package == "xgboost":
         import xgboost as xgb
 
@@ -90,7 +170,7 @@ def explain(audit, model, X, predictions, labels, weights=None):
         data = Pool(frame, cat_features=tree.get_cat_feature_indices())
         raw = tree.predict(data, prediction_type="RawFormulaVal")
         values = tree.get_feature_importance(data, type="ShapValues")
-    n, width = len(X), len(cols) + 1
+    n, width = len(frame), frame.shape[1] + 1
     outputs_count = len(labels) if spec.link == "softmax" else 1
     raw = np.asarray(raw, dtype=float)
     values = np.asarray(values, dtype=float)
@@ -112,11 +192,11 @@ def explain(audit, model, X, predictions, labels, weights=None):
         else:
             expected = softmax(raw, axis=1)
             titles = labels
-        audit.scale = "raw class margin (before probability conversion)"
+
     else:
         expected = raw[:, 0]
         titles = ["prediction"]
-        audit.scale = "target units"
+
     if (
         len(titles) != raw.shape[1]
         or expected.shape != predictions.shape
@@ -127,46 +207,4 @@ def explain(audit, model, X, predictions, labels, weights=None):
         )
     if not np.allclose(values.sum(axis=2), raw, atol=ABS_TOL, rtol=REL_TOL):
         raise ValueError("TreeSHAP additivity check failed")
-    outputs = []
-    contributions = []
-    for k, title in enumerate(titles):
-        grouped = {}
-        for j, col in enumerate(cols):
-            key = mapping[col]
-            grouped[key] = grouped.get(key, 0) + values[:, k, j]
-        reconstructed = values[:, k, -1] + sum(grouped.values())
-        if not np.allclose(reconstructed, raw[:, k], atol=ABS_TOL, rtol=REL_TOL):
-            raise ValueError("Grouped contributions do not reconstruct the raw score")
-        # Only the population estimate is weighted. Local scores stay in model units.
-        contributions.append(grouped)
-        importance = {
-            c: float(np.average(np.abs(v), weights=weights)) for c, v in grouped.items()
-        }
-        examples = [
-            Local(
-                row_index=int(row),
-                baseline=values[i, k, -1],
-                output=raw[i, k],
-                contributions={c: v[i] for c, v in grouped.items()},
-            )
-            for i, row in enumerate(X.index[: audit.options.local])
-        ]
-        outputs.append(
-            Output(
-                label=str(title),
-                importance=importance,
-                examples=examples,
-                max_residual=float(
-                    np.max(np.abs(values[:, k].sum(axis=1) - raw[:, k]))
-                ),
-            )
-        )
-    audit.tree_spec = spec
-    audit.class_labels = None if labels is None else list(map(str, labels))
-    audit.feature_map = mapping
-    audit.mapping_source = source
-    audit.explained_indices = X.index.tolist()
-    audit.outputs = outputs
-    audit.reason = ""
-    audit.status = "completed"
-    return contributions
+    return raw, values, titles

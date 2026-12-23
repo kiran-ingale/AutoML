@@ -63,22 +63,21 @@ def duplicate_checks(add, a, prepared, reference):
     a.limitations.append(
         f"Duplicate screening compared raw feature values against {scope}. Identical inputs can be legitimate. Matching missing values count as equal."
     )
-    # Joining to distinct training patterns counts each matching test row once.
-    # Limit the working set for wide tables, including when every row repeats.
-    unique = source.drop_duplicates().reset_index(drop=True)
-    row_key = "__xai_pattern_id"
-    while row_key in test:
-        row_key += "_"
-    unique[row_key] = unique.index
-    batch = max(1, 2_000_000 // test.shape[1])
-    matches = 0
-    patterns = set()
-    for start in range(0, len(test), batch):
-        match = test.iloc[start : start + batch].merge(
-            unique, on=list(test), how="inner", validate="many_to_one"
-        )
-        matches += len(match)
-        patterns.update(match[row_key])
+    # Assign an exact integer ID to each distinct prefix of a row. Factoring
+    # one column at a time avoids a wide many-column merge. Missing = code 0.
+    total = len(source) + len(test)
+    ids = np.zeros(total, dtype=np.int64)
+    for col in test:
+        column = pd.concat([source[col], test[col]], ignore_index=True)
+        codes, _ = pd.factorize(column)
+        ids, _ = pd.factorize(ids * (total + 1) + (codes + 1))
+        # A unique prefix cannot become a duplicate by adding more columns.
+        if ids.max() == total - 1:
+            return
+    left, right = ids[: len(source)], ids[len(source) :]
+    matched = right[np.isin(right, left)]
+    matches = len(matched)
+    patterns = np.unique(matched)
     if matches:
         add(
             "leakage",
@@ -169,7 +168,7 @@ def group_checks(add, a, test, y, pred, labels):
     loss = (pred != y).astype(float) if labels else np.abs(pred - y.astype(float))
     metric = "error rate" if labels else "mean absolute error"
     overall = float(loss.mean())
-    rate_budget = 500
+    rate_budget = opts.max_class_rate_checks
     skipped_groups = 0
     for kind, columns in [("segment", opts.segments), ("fairness", opts.protected)]:
         if not columns:

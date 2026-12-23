@@ -57,9 +57,15 @@ def bootstrap_weights(design, seed, repeats):
 
 def summarize(output, grouped, weights, k):
     names = list(output.importance)
-    values = np.column_stack([grouped[name] for name in names])
+
     reference = np.array([output.importance[name] for name in names])
-    draws = weights @ np.abs(values)
+    # Bound the temporary absolute-value matrix for wide models.
+    draws = np.empty((len(weights), len(names)))
+    for start in range(0, len(names), 64):
+        block = names[start : start + 64]
+        values = np.column_stack([grouped[name] for name in block])
+        np.abs(values, out=values)
+        draws[:, start : start + len(block)] = weights @ values
     if not np.isfinite(draws).all():
         raise ValueError("Non-finite bootstrap result")
     rho, overlap, membership = compare_ranks(reference, draws, k)

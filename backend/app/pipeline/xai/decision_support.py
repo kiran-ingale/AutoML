@@ -72,6 +72,17 @@ def assess(audit, result, route):
         if title == "The supplied evidence does not match this run":
             level = "Critical"
         add(level, title, explanation, *actions)
+    if (
+        audit.schema_version >= 8
+        and audit.performance
+        and audit.performance.sample_limit < audit.options.sample
+    ):
+        add(
+            "Caution",
+            "Explanation sample reduced",
+            "The requested sample exceeded a resource limit. Small groups may have fewer examples.",
+            "Check coverage and rerun with a higher budget if needed.",
+        )
     if audit.schema_version >= 7:
         for note in audit.limitations:
             if note.startswith(

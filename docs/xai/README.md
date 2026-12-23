@@ -10,6 +10,8 @@ Read the [Phase 4 guide](phase-4.md) for ranking stability, diagnostic warnings 
 
 Read the [Phase 5 guide](phase-5.md) for report options and the [Phase 6 guide](phase-6.md) for group differences, uncertainty and leakage checks.
 
+Read the [Phase 7 guide](phase-7.md) for sampling budgets, batched TreeSHAP, timing and [benchmark results](phase-7-results.md).
+
 ## Run a first example
 
 See the [Phase 5 guide](phase-5.md) for summary, standard and detailed reports, model comparisons, warning priorities and individual prediction explanations.

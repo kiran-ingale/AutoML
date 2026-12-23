@@ -7,6 +7,7 @@ import pandas as pd
 from pandas.api import types
 
 from .capabilities import Unsupported
+from .performance import sample_limit
 
 
 class AlignmentError(ValueError):
@@ -26,7 +27,8 @@ def check_limits(opts, result, rows, width):
     if width > opts.max_features:
         raise Unsupported("Feature limit exceeded. Check max_features.")
     # Includes the native bias column. Binary estimates are conservative.
-    values = min(opts.sample, result.split.test_rows) * (width + 1) * max(1, outputs)
+    limit = sample_limit(opts, width, result.class_labels, result.split.test_rows)
+    values = min(limit, result.split.test_rows) * (width + 1) * max(1, outputs)
     if values > opts.max_contribution_values:
         raise Unsupported(
             "Contribution budget exceeded. Reduce sample size or review max_contribution_values."

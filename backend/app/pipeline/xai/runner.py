@@ -14,9 +14,10 @@ from backend.app.pipeline.preprocessing import PreparedDataset
 from backend.app.schemas.evaluation import EvaluationArtifact
 
 from .capabilities import Unsupported, inspect_tree
-from .contracts import Audit, Options, SourceReference
+from .contracts import Audit, Options, Performance, SourceReference
 from .diagnostics import diagnose
 from .input_validation import AlignmentError, check_limits, check_prepared
+from .performance import AnalysisTimeout, Timer, sample_limit
 from .provenance import EvidenceError, learner_evidence, prediction_fingerprint, record
 from .report import persist
 from .sampling import select_rows
@@ -254,6 +255,8 @@ def run_audit(
     ev = EvaluationArtifact.model_validate_json(source)
     opts = options or Options()
     a = _new_audit(ev, source, opts)
+    a.performance = Performance(sample_limit=opts.sample)
+    timer = Timer(a.performance, opts.max_analysis_seconds)
     r, method = ev.result, a.method
     tfm = method == "MATLAB"
     a.limitations.append(
@@ -265,30 +268,35 @@ def run_audit(
         )
     summary = None
     try:
-        train, test = prepared.X_train_raw, prepared.X_validation_raw
-        check_limits(
-            opts,
-            r,
-            max(prepared.summary.original_rows, len(train) + len(test)),
-            max(train.shape[1], test.shape[1]),
-        )
-        if path.parent.parent.name == "attempts" and (
-            path.parent.name != str(ev.attempt_id)
-            or path.parents[2].name != str(ev.run_id)
-        ):
-            raise ValueError("Identity mismatch")
-        verify(a, prepared, r)
-        a.limitations.extend(check_prepared(prepared, r))
-        record(a, prepared, model_artifact, source_reference)
-        summary = prepared.summary.model_dump(mode="json")
-        reference = train.sample(
-            n=min(opts.background, len(train)), random_state=a.seed
-        )
-        a.training_reference_indices = reference.index.tolist()
+        with timer.stage("validation"):
+            train, test = prepared.X_train_raw, prepared.X_validation_raw
+            check_limits(
+                opts,
+                r,
+                max(prepared.summary.original_rows, len(train) + len(test)),
+                max(train.shape[1], test.shape[1]),
+            )
+            if path.parent.parent.name == "attempts" and (
+                path.parent.name != str(ev.attempt_id)
+                or path.parents[2].name != str(ev.run_id)
+            ):
+                raise ValueError("Identity mismatch")
+            verify(a, prepared, r)
+            a.limitations.extend(check_prepared(prepared, r))
+            record(a, prepared, model_artifact, source_reference)
+            summary = prepared.summary.model_dump(mode="json")
+            reference = train.sample(
+                n=min(opts.background, len(train)), random_state=a.seed
+            )
+            a.training_reference_indices = reference.index.tolist()
         pred = prob = None
+        timer.check()
         if model is not None:
             try:
-                pred, prob = predictions(a, prepared, r, model)
+                with timer.stage("prediction"):
+                    pred, prob = predictions(a, prepared, r, model)
+            except AnalysisTimeout:
+                raise
             except Unsupported as exc:
                 a.status = "unsupported"
                 a.reason = str(exc)
@@ -304,8 +312,12 @@ def run_audit(
                 a.limitations.append(
                     f"Predictor or evaluation match not verified ({type(exc).__name__})."
                 )
+        timer.check()
         try:
-            diagnose(a, prepared, reference, pred, r.class_labels)
+            with timer.stage("diagnostics"):
+                diagnose(a, prepared, reference, pred, r.class_labels)
+        except AnalysisTimeout:
+            raise
         except Exception as exc:  # noqa: BLE001 - isolate optional diagnostics and predictor failures
             a.limitations.append(f"Diagnostics incomplete ({type(exc).__name__}).")
         if tfm:
@@ -319,19 +331,44 @@ def run_audit(
                 a.status = "failed"
                 a.reason = "Predictor verification failed."
         else:
-            positions, a.sampling = select_rows(
-                opts, a.seed, test, prepared.y_validation, pred, prob, r.class_labels
-            )
-            X = test.iloc[positions]
-            contributions = explain(
-                a,
-                model,
-                X,
-                (prob if prob is not None else pred)[positions],
-                r.class_labels,
-                a.sampling.weights,
-            )
-            a.stability = check_stability(a, contributions)
+            timer.check()
+            with timer.stage("sampling"):
+                width = test.shape[1]
+                if (
+                    opts.adaptive_sample
+                    and opts.sampling != "full"
+                    and method == "TreeSHAP"
+                ):
+                    _, transformed = resolve(model, test.iloc[:1], a.engine, a.model)
+                    width = max(width, transformed.shape[1])
+                limit = sample_limit(opts, width, r.class_labels, len(test))
+                a.performance.sample_limit = limit
+                if limit < opts.sample:
+                    a.limitations.append(
+                        f"Resource limits reduced the sample request from {opts.sample} to {limit} rows. Review coverage before relying on rankings."
+                    )
+                positions, a.sampling = select_rows(
+                    opts.model_copy(update={"sample": limit}),
+                    a.seed,
+                    test,
+                    prepared.y_validation,
+                    pred,
+                    prob,
+                    r.class_labels,
+                )
+                X = test.iloc[positions]
+            with timer.stage("explanation"):
+                contributions = explain(
+                    a,
+                    model,
+                    X,
+                    (prob if prob is not None else pred)[positions],
+                    r.class_labels,
+                    a.sampling.weights,
+                    timer,
+                )
+            with timer.stage("stability"):
+                a.stability = check_stability(a, contributions)
             if r.class_labels:
                 names = {label: str(label) for label in r.class_labels}
                 a.predicted_labels = [
@@ -344,6 +381,9 @@ def run_audit(
             # Recheck the assembled result while failures can still be isolated.
             a = Audit.model_validate(a.model_dump())
             a.check_evaluation_labels(r.class_labels)
+    except AnalysisTimeout as exc:
+        a.status = "unavailable"
+        a.reason = str(exc)
     except Unsupported as exc:
         a.status = "unsupported"
         a.reason = str(exc)

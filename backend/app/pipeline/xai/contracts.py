@@ -37,6 +37,12 @@ class Options(Contract):
     max_source_rows: int = Field(default=1000000, gt=0)
     max_features: int = Field(default=2000, gt=0)
     max_contribution_values: int = Field(default=2000000, gt=0)
+    batch_size: int = Field(default=256, gt=0, le=2000)
+    max_class_rate_checks: int = Field(default=500, ge=0, le=500)
+    max_proxy_cells: int = Field(default=10_000_000, ge=0, le=10_000_000)
+    adaptive_sample: bool = False
+    max_array_bytes: int | None = Field(default=None, gt=0)
+    max_analysis_seconds: FiniteFloat | None = Field(default=None, gt=0)
     max_outputs: int = Field(default=20, gt=0)
     plot_outputs: int = Field(default=3, ge=0, le=20)
     report_examples: int = Field(default=3, ge=0, le=20)
@@ -310,8 +316,17 @@ class Provenance(Contract):
     detail: str = "No trusted training fingerprints supplied."
 
 
+class Performance(Contract):
+    seconds: dict[str, Magnitude] = {}
+    sample_limit: int = Field(gt=0, le=2000)
+    batch_rows: int = Field(default=0, ge=0)
+    batches: int = Field(default=0, ge=0)
+    array_bytes: int = Field(default=0, ge=0)
+
+
 class Audit(Contract):
-    schema_version: Literal[1, 2, 3, 4, 5, 6, 7] = 7
+    schema_version: Literal[1, 2, 3, 4, 5, 6, 7, 8] = 8
+    performance: Performance | None = None
     predicted_labels: list[str] = []
     run_id: UUID
     attempt_id: UUID
@@ -409,7 +424,31 @@ class Audit(Contract):
                     )
             if self.sampling is None:
                 raise ValueError("Missing sampling evidence")
-            self.sampling.check_design(self.options, self.class_labels, len(test))
+            options = self.options
+            if self.schema_version >= 8:
+                p = self.performance
+                if p is None or not 0 < p.sample_limit <= options.sample:
+                    raise ValueError("Invalid performance evidence")
+                if p.sample_limit != options.sample:
+                    if not options.adaptive_sample or options.sampling == "full":
+                        raise ValueError("Unauthorized sample reduction")
+                    options = options.model_copy(update={"sample": p.sample_limit})
+                from .performance import batch_plan
+
+                rows, size = batch_plan(
+                    options,
+                    len(test),
+                    len(self.feature_map),
+                    len(self.outputs),
+                    len(self.outputs[0].importance),
+                )
+                if (p.batch_rows, p.batches, p.array_bytes) != (
+                    rows,
+                    math.ceil(len(test) / rows),
+                    size,
+                ):
+                    raise ValueError("Batch evidence differs from explanation")
+            self.sampling.check_design(options, self.class_labels, len(test))
         if self.schema_version >= 5:
             if self.stability is None:
                 raise ValueError("Missing stability status")

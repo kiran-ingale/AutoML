@@ -98,7 +98,12 @@ def check_proxies(add, audit, prepared):
         )
         return
     # Bound the extra work on wide inputs. Do not use test labels to build a lookup.
-    limit = max(1, 10_000_000 // len(train))
+    limit = audit.options.max_proxy_cells // len(train)
+    if not limit:
+        audit.limitations.append(
+            "Proxy screening reached the work limit before the first feature."
+        )
+        return
     order = np.random.default_rng(prepared.summary.random_state).permutation(len(train))
     targets = targets[order]
     checked = 0
