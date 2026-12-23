@@ -12,6 +12,8 @@ Read the [Phase 5 guide](phase-5.md) for report options and the [Phase 6 guide](
 
 Read the [Phase 7 guide](phase-7.md) for sampling budgets, batched TreeSHAP, timing and [benchmark results](phase-7-results.md).
 
+See [Phase 8A](phase-8a.md) for six UCI development pilots, [source checks](dataset-sources.md) and [measured results](phase-8a-results.md).
+
 ## Run a first example
 
 See the [Phase 5 guide](phase-5.md) for summary, standard and detailed reports, model comparisons, warning priorities and individual prediction explanations.
