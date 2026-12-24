@@ -71,10 +71,10 @@ def learner_evidence(tree, library):
     return hashlib.sha256(payload).hexdigest(), safe
 
 
-def check_learner(audit, tree, library):
+def check_learner(audit, evidence):
     p = audit.provenance
     ref = p.reference
-    p.learner_sha256, p.model_parameters = learner_evidence(tree, library)
+    p.learner_sha256, p.model_parameters = evidence
     if ref and ref.learner_sha256 and ref.learner_sha256 != p.learner_sha256:
         p.source_status = "mismatch"
         p.detail = "The fitted learner differs from the original training reference."

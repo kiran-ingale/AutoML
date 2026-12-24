@@ -15,8 +15,9 @@ The module explains fitted models using the exact raw features and partition fro
 | XGBoost, LightGBM, CatBoost | Native contribution adapters, subject to names, prediction and additivity checks |
 | LightGBM whitespace names | Its internal renaming can make raw mapping unverifiable; normalize and record names during training |
 | AutoGluon single LightGBM and CatBoost wrappers | Tested on the installed version |
-| AutoGluon XGBoost wrapper | Unsupported when internal named columns are unavailable |
-| Multi-child bags and stacked or weighted ensembles | Unsupported |
+| AutoGluon XGBoost wrapper | Named columns or verified sparse encoder order, including supported one-hot inputs |
+| AutoGluon regression bags and weighted models | [Phase 9C](phase-9c.md) requires known fitted components, common ordered feature mapping and matching predictions |
+| Stacked feature learners, weighted classifiers and multi-child classification bags | Unsupported |
 | TabPFN and TabICL | MATLAB explanations unavailable pending real verification |
 | Nested objects, images, text embeddings, multioutput targets | Outside the current tabular contract |
 | Timestamps, dates, durations and complex numbers | Raw typed features require a verified transformation. Date-like strings are left as strings |

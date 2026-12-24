@@ -1,3 +1,5 @@
+import hashlib
+import json
 import math
 from collections import Counter
 from typing import Annotated, Literal
@@ -298,6 +300,38 @@ class TreeSpec(Contract):
     link: Literal["identity", "sigmoid", "softmax"]
 
 
+class TreeMember(Contract):
+    name: str = Field(min_length=1)
+    weight: FiniteFloat = Field(gt=0, le=1)
+    spec: TreeSpec
+    learner_sha256: Digest
+
+
+class EnsembleSpec(Contract):
+    library: Literal["autogluon"] = "autogluon"
+    link: Literal["identity"] = "identity"
+    aggregation: Literal["bag", "weighted"]
+    members: list[TreeMember] = Field(min_length=1, max_length=16)
+
+    @model_validator(mode="after")
+    def check_members(self):
+        n = len(self.members)
+        if len({m.name for m in self.members}) != n or any(
+            m.spec.link != "identity" for m in self.members
+        ):
+            raise ValueError("Expected distinct regression components")
+        if not math.isclose(math.fsum(m.weight for m in self.members), 1, abs_tol=1e-7):
+            raise ValueError("Invalid ensemble weights")
+        if self.aggregation == "bag" and any(m.weight != 1 / n for m in self.members):
+            raise ValueError("Bag weights must be uniform")
+        return self
+
+    def fingerprint(self):
+        return hashlib.sha256(
+            json.dumps(self.model_dump(), sort_keys=True).encode()
+        ).hexdigest()
+
+
 class Finding(Contract):
     kind: Literal["imbalance", "segment", "fairness", "leakage", "limitation"]
     detail: str
@@ -360,7 +394,7 @@ class InputCheck(Contract):
 
 
 class Audit(Contract):
-    schema_version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10] = 10
+    schema_version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] = 11
     input_checks: dict[Literal["availability", "pair_sum"], InputCheck] = Field(
         default_factory=dict
     )
@@ -386,7 +420,7 @@ class Audit(Contract):
     stability: Stability | None = None
     feature_map: dict[str, str] = {}
     mapping_source: Literal["identity", "autogluon", "sklearn"] | None = None
-    tree_spec: TreeSpec | None = None
+    tree_spec: TreeSpec | EnsembleSpec | None = None
     class_labels: list[str] | None = None
     implementation: str = ""
     scale: str = ""
@@ -514,6 +548,12 @@ class Audit(Contract):
             spec = self.tree_spec
             if not spec or not self.mapping_source:
                 raise ValueError("Missing fitted model or mapping information")
+            if isinstance(spec, EnsembleSpec) and (
+                self.schema_version < 11
+                or self.engine != "autogluon.tabular"
+                or self.provenance.learner_sha256 != spec.fingerprint()
+            ):
+                raise ValueError("Inconsistent ensemble evidence")
             if self.engine not in (spec.library, "autogluon.tabular"):
                 raise ValueError("Inconsistent model library")
             if (self.engine == "autogluon.tabular") != (

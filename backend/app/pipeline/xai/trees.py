@@ -7,14 +7,15 @@ from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 
+from .autogluon_adapter import AutoPlan, explain_batch, prepare_auto
 from .capabilities import Unsupported, inspect_tree
 from .contracts import ABS_TOL, REL_TOL, Local, Output
 from .feature_mapping import verified_mapping
 from .performance import batch_plan
-from .provenance import check_learner
+from .provenance import check_learner, learner_evidence
 
 
-def resolve(model, X, engine, name):
+def resolve(model, X, engine, name, labels=None):
     if type(model) is Pipeline:
         if len(model.steps) != 2 or type(model.steps[0][1]) not in (
             ColumnTransformer,
@@ -29,52 +30,55 @@ def resolve(model, X, engine, name):
         return model.steps[1][1], transformed
     if engine != "autogluon.tabular":
         return model, X
-    if model.model_best != name:
-        raise ValueError("Selected AutoGluon model mismatch")
-    # The trainer interface is version dependent. Fail closed on unknown wrappers.
-    wrapper = model._trainer.load_model(name)
-    if getattr(wrapper, "base_model_names", None):
-        raise Unsupported("Stacked or weighted ensemble: no verified aggregation")
-    if hasattr(wrapper, "models"):
-        if len(wrapper.models) != 1:
-            raise Unsupported(
-                "Bagged ensemble with multiple children: no verified aggregation"
-            )
-        wrapper = wrapper.load_child(wrapper.models[0])
-    frame = model.transform_features(X)
-    transformed = wrapper.preprocess(frame)
-    if not hasattr(transformed, "columns"):
-        raise Unsupported("Internal model feature order unavailable")
-    return wrapper.model, transformed
+    try:
+        plan = prepare_auto(model, X, name, labels)
+    except (AttributeError, KeyError, TypeError, IndexError) as exc:
+        raise Unsupported("AutoGluon ensemble or fitted metadata unavailable") from exc
+    return plan, plan.members[0].data
 
 
 def explain(audit, model, X, predictions, labels, weights=None, timer=None):
-    tree, frame = resolve(model, X, audit.engine, audit.model)
-    spec = inspect_tree(tree, audit.engine, labels)
+    tree, frame = resolve(model, X, audit.engine, audit.model, labels)
+    auto = isinstance(tree, AutoPlan)
+    spec = tree.spec if auto else inspect_tree(tree, audit.engine, labels)
     package = spec.library
-    check_learner(audit, tree, package)
-    audit.implementation = f"{package}.{type(tree).__name__}"
-    cols = list(frame.columns)
+    check_learner(audit, tree.evidence() if auto else learner_evidence(tree, package))
+    if auto:
+        audit.implementation = f"{package}." + (
+            "AutoGluon regression ensemble"
+            if package == "autogluon"
+            else type(tree.members[0].wrapper.model).__name__
+        )
+        mapping, source = tree.mapping, "autogluon"
+        if audit.options.feature_map is not None and list(
+            audit.options.feature_map.items()
+        ) != list(mapping.items()):
+            raise Unsupported("Requested feature mapping conflicts with fitted lineage")
+        cols = list(mapping)
+    else:
+        audit.implementation = f"{package}.{type(tree).__name__}"
+        cols = list(frame.columns)
     if (
         len(cols) > audit.options.max_features
-        or len(frame) * (len(cols) + 1) * max(1, len(labels or []))
+        or frame.shape[0] * (len(cols) + 1) * max(1, len(labels or []))
         > audit.options.max_contribution_values
     ):
         raise Unsupported(
             "Transformed features exceed the configured contribution budget."
         )
-    booster = None
-    if package == "xgboost":
-        booster = tree.get_booster() if hasattr(tree, "get_booster") else tree
-        names = booster.feature_names
-    elif package == "lightgbm":
-        booster = getattr(tree, "booster_", tree)
-        names = booster.feature_name()
-    else:
-        names = tree.feature_names_
-    mapping, source = verified_mapping(
-        model, audit.engine, X, frame, names, audit.options.feature_map
-    )
+    if not auto:
+        booster = None
+        if package == "xgboost":
+            booster = tree.get_booster() if hasattr(tree, "get_booster") else tree
+            names = booster.feature_names
+        elif package == "lightgbm":
+            booster = getattr(tree, "booster_", tree)
+            names = booster.feature_name()
+        else:
+            names = tree.feature_names_
+        mapping, source = verified_mapping(
+            model, audit.engine, X, frame, names, audit.options.feature_map
+        )
     count = len(labels) if spec.link == "softmax" else 1
     keys = list(dict.fromkeys(mapping[col] for col in cols))
     try:
@@ -97,9 +101,14 @@ def explain(audit, model, X, predictions, labels, weights=None, timer=None):
         if timer:
             timer.check()
         part = slice(offset, min(offset + batch, len(X)))
-        raw, values, titles = _native(
-            tree, booster, frame.iloc[part], spec, labels, predictions[part]
-        )
+        if auto:
+            raw, values, titles = explain_batch(
+                tree, part, predictions[part], labels, _native, timer
+            )
+        else:
+            raw, values, titles = _native(
+                tree, booster, frame.iloc[part], spec, labels, predictions[part]
+            )
         for k, grouped in enumerate(contributions):
             for v in grouped.values():
                 v[part] = 0
@@ -170,7 +179,7 @@ def _native(tree, booster, frame, spec, labels, predictions):
         data = Pool(frame, cat_features=tree.get_cat_feature_indices())
         raw = tree.predict(data, prediction_type="RawFormulaVal")
         values = tree.get_feature_importance(data, type="ShapValues")
-    n, width = len(frame), frame.shape[1] + 1
+    n, width = frame.shape[0], frame.shape[1] + 1
     outputs_count = len(labels) if spec.link == "softmax" else 1
     raw = np.asarray(raw, dtype=float)
     values = np.asarray(values, dtype=float)

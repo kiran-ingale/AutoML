@@ -56,7 +56,7 @@ The earlier comparison covered nine combinations of the three datasets and three
 
 verification.py verifies report manifest checksums, original evaluation checksum, run/attempt/model identity and the presence of original evaluation values in both report formats. It does not prove that a supplied model is the original model. Corrupted report files cause verification to fail.
 
-AutoGluon 1.6.4 tests passed for single LightGBM and CatBoost wrappers on synthetic classification data. Its XGBoost wrapper currently yields an array without verifiable named columns and is explicitly unsupported. Multi-child bags and stacked or weighted ensembles remain unsupported. Do not interpret a passing rejection test as successful ensemble explanation.
+At this earlier checkpoint, AutoGluon 1.6.4 tests passed for single LightGBM and CatBoost wrappers on synthetic classification data. XGBoost and ensembles were rejected. See [Phase 9C](phase-9c.md) for later real-model tests and the current support limits.
 
 Install XAI dependencies with uv pip install --python .venv/Scripts/python.exe -r requirements-xai.txt. environment-freeze.txt records the full tested Windows Python 3.12 environment. It is a snapshot, not a portable lockfile. On the MATLAB laptop first check Python compatibility with that MATLAB release. Do not blindly copy this environment.
 

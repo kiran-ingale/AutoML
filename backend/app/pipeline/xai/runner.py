@@ -13,6 +13,7 @@ from backend.app.pipeline.evaluation import evaluate_models
 from backend.app.pipeline.preprocessing import PreparedDataset
 from backend.app.schemas.evaluation import EvaluationArtifact
 
+from .autogluon_adapter import AutoPlan
 from .capabilities import Unsupported, inspect_tree
 from .contracts import Audit, Options, Performance, SourceReference
 from .diagnostics import diagnose
@@ -204,10 +205,17 @@ def capture_reference(
     record(audit, prepared, model_artifact)
     predictions(audit, prepared, ev.result, model)
     tree, _ = resolve(
-        model, prepared.X_validation_raw.iloc[:1], audit.engine, audit.model
+        model,
+        prepared.X_validation_raw.iloc[:1],
+        audit.engine,
+        audit.model,
+        ev.result.class_labels,
     )
-    spec = inspect_tree(tree, audit.engine, ev.result.class_labels)
-    audit.provenance.learner_sha256, _ = learner_evidence(tree, spec.library)
+    if isinstance(tree, AutoPlan):
+        audit.provenance.learner_sha256, _ = tree.evidence()
+    else:
+        spec = inspect_tree(tree, audit.engine, ev.result.class_labels)
+        audit.provenance.learner_sha256, _ = learner_evidence(tree, spec.library)
     return audit.current_reference()
 
 
@@ -339,7 +347,9 @@ def run_audit(
                     and opts.sampling != "full"
                     and method == "TreeSHAP"
                 ):
-                    _, transformed = resolve(model, test.iloc[:1], a.engine, a.model)
+                    _, transformed = resolve(
+                        model, test.iloc[:1], a.engine, a.model, r.class_labels
+                    )
                     width = max(width, transformed.shape[1])
                 limit = sample_limit(opts, width, r.class_labels, len(test))
                 a.performance.sample_limit = limit

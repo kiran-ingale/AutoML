@@ -22,6 +22,8 @@ Read [Phase 9A](phase-9a.md) for late inputs, exact target sums, scan limits and
 
 See [Phase 9B](phase-9b.md) for combined groups, missing labels, fairness thresholds and regression error direction.
 
+See [Phase 9C](phase-9c.md) for AutoGluon sparse XGBoost inputs, regression bags, weighted models and verification limits.
+
 ## Run a first example
 
 See the [Phase 5 guide](phase-5.md) for summary, standard and detailed reports, model comparisons, warning priorities and individual prediction explanations.
@@ -55,7 +57,7 @@ Supply the original PreparedDataset, current attempt's evaluation.json, and a tr
 
 The runner writes xai/<unique id>/ beside evaluation.json. Read explanation.json with Audit.model_validate_json. The status describes the explanation only. Review limitations for missing diagnostics. The reports are audit.md, audit.html and audit-print.html. manifest.json contains checksums for the saved files. Reports include row indices, feature names, group labels and supplied context. Keep them private. API registration and access control belong to the backend owner.
 
-TreeSHAP uses the fitted library's native contribution API. Reference rows are used only for duplicate checks. Fitted tree path statistics determine the explanation baseline. Automatic sampling explains every test row within budget, otherwise sampling by class or target range without replacement when feasible. The seed comes from Module 08. Direct estimators must use original named DataFrame inputs and their class name as selected_model. AutoGluon uses its own transformation and wrapper preprocessing. Leave Options.feature_map unset for automatic mapping. An explicit map must match the fitted lineage exactly, including order. Unverified feature orders, mixed transformations, unsupported models, stacked or weighted predictors and multi-child bags are unsupported. The AutoGluon trainer interface is version sensitive. Recheck after upgrades.
+TreeSHAP uses the fitted library's native contribution API. Reference rows are used only for duplicate checks. Fitted tree path statistics determine the explanation baseline. Automatic sampling explains every test row within budget, otherwise sampling by class or target range without replacement when feasible. The seed comes from Module 08. Direct estimators must use original named DataFrame inputs and their class name as selected_model. AutoGluon uses its own transformation and wrapper preprocessing. Leave Options.feature_map unset for automatic mapping. An explicit map must match the fitted lineage exactly, including order. Verified regression bags and linear weighted ensembles can combine compatible trees. Unknown feature orders, stacked feature learners and multi-model classification ensembles remain unsupported. The AutoGluon trainer interface is version sensitive. Recheck after upgrades.
 
 ## Reproduce the tests
 In a fresh PowerShell terminal from the repository root

@@ -177,6 +177,13 @@ def render_reports(a, ev, context):
         line(f"Model {a.model} ({a.implementation}). Explanation status {a.status}.")
     else:
         line(f"Model {a.model}. Explanation status {a.status}.")
+    if a.status == "completed" and a.tree_spec and a.tree_spec.library == "autogluon":
+        section("How the ensemble prediction was explained")
+        line(
+            "Each fitted tree model contributed its baseline and signed feature effects in target units. We combined these with the prediction weights before measuring importance."
+        )
+        for member in a.tree_spec.members:
+            line(f"{member.name} ({member.spec.library}) weight {member.weight:.6%}")
     if decision:
         recalls = [
             f

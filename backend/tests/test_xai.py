@@ -148,12 +148,9 @@ def test_autogluon(tmp_path, family):
     )
     file = save(tmp_path, p, model, "autogluon.tabular")
     a = read(run_audit(file, p, model=model))
-    if family == "XGB":
-        assert a.status == "unsupported"
-        assert a.reason == "Internal model feature order unavailable"
-        assert not a.outputs
-    else:
-        assert a.status == "completed", a
+    assert a.status == "completed", a
+    assert a.mapping_source == "autogluon"
+    assert set(a.feature_map.values()) == set(p.X_train_raw.columns)
 
 
 @pytest.mark.parametrize(
