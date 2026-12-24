@@ -14,6 +14,8 @@ Read the [Phase 7 guide](phase-7.md) for sampling budgets, batched TreeSHAP, tim
 
 See [Phase 8A](phase-8a.md) for six UCI development pilots, [source checks](dataset-sources.md) and [measured results](phase-8a-results.md).
 
+Read the [Phase 8B study guide](phase-8b.md) and [measured results](phase-8b-results.md) for the three-model comparison, feature shuffling, group diagnostics and leakage controls.
+
 ## Run a first example
 
 See the [Phase 5 guide](phase-5.md) for summary, standard and detailed reports, model comparisons, warning priorities and individual prediction explanations.
