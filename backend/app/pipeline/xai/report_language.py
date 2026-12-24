@@ -247,6 +247,8 @@ def risk_summary(audit):
                 description = f"{m['group_loss']:.1%} compared with {m['other_loss']:.1%}. Estimated 95% range for this group {m['error_low']:.1%} to {m['error_high']:.1%}."
             else:
                 description = f"{m['group_loss']:.3g} compared with {m['other_loss']:.3g} target units. Standard error for this group {m['mae_standard_error']:.3g}."
+            if "group_signed_error" in m:
+                description += f" Mean signed error (prediction minus actual) was {m['group_signed_error']:+.3g} versus {m['other_signed_error']:+.3g} target units."
             if audit.schema_version >= 7:
                 description += gap_summary(m)
             yield f"{finding.detail}. {finding.rows} versus {int(m['other_rows'])} eligible rows. {description}"
@@ -437,6 +439,19 @@ def warnings(audit, result):
                     )
                 )
         elif finding.kind == "limitation":
+            if audit.schema_version >= 10 and "missing_group_rows" in finding.measures:
+                items.append(
+                    (
+                        "Some group labels are missing",
+                        f"{finding.detail} {finding.rows} rows have complete labels. Missing labels may affect the comparison.",
+                        [
+                            "Check how labels were collected and whether missing rows differ. Do not guess sensitive attributes."
+                        ],
+                    )
+                )
+                continue
+            if audit.schema_version >= 10 and "minimum" in finding.measures:
+                continue
             items.append(
                 (
                     "A requested group check could not be completed",
@@ -444,6 +459,20 @@ def warnings(audit, result):
                     [
                         "Check that the requested group column exists.",
                         "Review group sizes and combine groups only when the grouping has a sound meaning.",
+                    ],
+                )
+            )
+    if audit.schema_version >= 10:
+        suppressed = sum(
+            f.kind == "limitation" and "minimum" in f.measures for f in audit.findings
+        )
+        if suppressed:
+            items.append(
+                (
+                    "Some group comparisons have too few examples",
+                    f"Withheld {suppressed} comparisons because at least one side had fewer than {audit.options.minimum_group} eligible rows. This count includes separate measures for the same group.",
+                    [
+                        "Collect more representative examples before drawing conclusions about these groups."
                     ],
                 )
             )

@@ -3,6 +3,7 @@
 import math
 
 import numpy as np
+import pandas as pd
 from scipy.stats import fisher_exact, t
 
 
@@ -76,6 +77,57 @@ def adjust_findings(findings):
         m.update(holm_p=p, comparisons=len(family))
 
 
+def eligible_groups(add, test, columns, protected):
+    """Return positional indices within a common eligible sample for one comparison."""
+    label = " and ".join(columns)
+    if not all(c in test for c in columns):
+        add(
+            "limitation",
+            f"{label} unavailable. Check the approved column names.",
+            len(test),
+        )
+        return None
+    frame = test.loc[:, list(columns)]
+    keep = np.ones(len(test), dtype=bool)
+    if protected:
+        for column in columns:
+            values = frame[column]
+            keep &= values.notna().to_numpy()
+            if not pd.api.types.is_numeric_dtype(values):
+                keep &= ~values.astype("string").str.strip().eq("").fillna(
+                    False
+                ).to_numpy(dtype=bool)
+        missing = len(test) - int(keep.sum())
+        if missing:
+            add(
+                "limitation",
+                f"{label} has missing group information. Excluded {missing} rows from both sides of this comparison.",
+                int(keep.sum()),
+                missing_group_rows=missing,
+            )
+        if not keep.any():
+            return None
+        frame = frame.iloc[keep]
+    if len(frame.drop_duplicates()) > 30:
+        add(
+            "limitation",
+            f"{label} has more than 30 observed groups. Supply approved discrete groups.",
+            len(frame),
+        )
+        return None
+    keys = columns[0] if len(columns) == 1 else list(columns)
+    groups = frame.groupby(keys, observed=True, dropna=False, sort=False).indices
+    return keep, groups
+
+
+def group_name(columns, group):
+    values = (group,) if len(columns) == 1 else group
+    return " and ".join(
+        f"{column}={'(missing)' if pd.isna(value) else value}"
+        for column, value in zip(columns, values, strict=True)
+    )
+
+
 def class_rates(add, opts, column, name, other, y, pred, labels):
     """Use the recorded positive class for binary output and each class for multiclass."""
     for label in labels[1:] if len(labels) == 2 else labels:
@@ -112,6 +164,6 @@ def class_rates(add, opts, column, name, other, y, pred, labels):
                 rate_low=low,
                 rate_high=high,
                 gap=hits / size - other_hits / rest,
-                threshold=opts.gap,
+                threshold=opts.fairness_rate_gap or opts.gap,
                 **rate_difference(hits, size, other_hits, rest),
             )

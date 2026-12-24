@@ -53,6 +53,9 @@ class Options(Contract):
     individual_examples: Literal["ask", "include", "exclude"] = "ask"
     segments: list[str] = Field(default_factory=list, max_length=20)
     protected: list[str] = Field(default_factory=list, max_length=20)
+    intersections: list[tuple[str, str]] = Field(default_factory=list, max_length=5)
+    fairness_rate_gap: FiniteFloat | None = Field(default=None, gt=0, le=1)
+    fairness_mae_gap: FiniteFloat | None = Field(default=None, gt=0)
     entity_column: str | None = Field(default=None, min_length=1)
     time_column: str | None = Field(default=None, min_length=1)
     minimum_group: int = Field(default=20, ge=2)
@@ -62,6 +65,16 @@ class Options(Contract):
 
     @model_validator(mode="after")
     def check_sampling(self):
+        seen = set()
+        for left, right in self.intersections:
+            key = frozenset((left, right))
+            if len(key) != 2 or key in seen or not left.strip() or not right.strip():
+                raise ValueError("Use unique pairs of distinct, nonblank group columns")
+            if not key.issubset(self.protected):
+                raise ValueError(
+                    "Both intersection columns must be explicitly approved in protected"
+                )
+            seen.add(key)
         names = self.unavailable_at_prediction or []
         if len(set(names)) != len(names) or any(not name.strip() for name in names):
             raise ValueError("Use unique, nonblank original input names")
@@ -347,7 +360,7 @@ class InputCheck(Contract):
 
 
 class Audit(Contract):
-    schema_version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9] = 9
+    schema_version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10] = 10
     input_checks: dict[Literal["availability", "pair_sum"], InputCheck] = Field(
         default_factory=dict
     )

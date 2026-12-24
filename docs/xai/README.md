@@ -20,6 +20,8 @@ Use [Phase 8C](phase-8c.md) to build and read the four-page research comparison 
 
 Read [Phase 9A](phase-9a.md) for late inputs, exact target sums, scan limits and the real Bank and Bike validation results.
 
+See [Phase 9B](phase-9b.md) for combined groups, missing labels, fairness thresholds and regression error direction.
+
 ## Run a first example
 
 See the [Phase 5 guide](phase-5.md) for summary, standard and detailed reports, model comparisons, warning priorities and individual prediction explanations.

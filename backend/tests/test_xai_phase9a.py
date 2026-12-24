@@ -115,7 +115,7 @@ def test_both_warnings_in_all_outputs(tmp_path, level):
         options=Options(report_level=level, unavailable_at_prediction=["c"]),
     )
     audit = read(folder)
-    assert audit.status == "completed" and audit.schema_version == 9
+    assert audit.status == "completed" and audit.schema_version >= 9
     assert verify_bundle(folder)["reports_reproduced"]
     assert file.read_bytes() == original
     for name in ["audit.md", "audit.html", "audit-print.html"]:

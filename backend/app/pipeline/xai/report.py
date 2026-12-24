@@ -233,6 +233,47 @@ def render_reports(a, ev, context):
         for key, check in a.input_checks.items():
             label = "Input availability" if key == "availability" else "Two-input sums"
             line(f"{label} — {check.status}. {check.detail}")
+    if a.schema_version >= 10:
+        section("Which groups could we compare?")
+        if not a.options.protected:
+            line(
+                "Fairness was not assessed. No approved group columns were supplied. The audit does not guess personal attributes."
+            )
+        else:
+            fair = [f for f in a.findings if f.kind == "fairness"]
+            line(
+                f"Reported {len(fair)} fairness comparisons. Each side needs at least {a.options.minimum_group} eligible rows for each measure. Missing group labels are excluded for that comparison."
+            )
+            if a.options.intersections:
+                line(
+                    "Requested combinations — "
+                    + ", ".join(" and ".join(pair) for pair in a.options.intersections)
+                    + ". Each observed combination is compared with all other rows with both labels."
+                )
+            if not fair:
+                line(
+                    "No reliable group comparison was available. Check group labels, sample sizes and prediction availability."
+                )
+            else:
+                line(
+                    "These differences alone cannot establish bias. Repeated comparisons can involve the same people."
+                )
+                if r.class_labels:
+                    line(
+                        f"Review differences above {100 * (a.options.fairness_rate_gap or a.options.gap):.4g} percentage points in either direction."
+                    )
+                else:
+                    line(
+                        "Positive signed errors mean predictions ran high on average. Negative values mean they ran low. Review thresholds apply to differences in mean absolute error."
+                    )
+                    if a.options.fairness_mae_gap is not None:
+                        line(
+                            f"Review differences above {a.options.fairness_mae_gap:.4g} target units in either direction."
+                        )
+                    else:
+                        line(
+                            f"Review differences above {a.options.gap:.1%} of the average absolute error on eligible rows."
+                        )
     section("Warnings and suggested actions")
     if decision:
         alerts = [
@@ -330,7 +371,9 @@ def render_reports(a, ev, context):
                     "We compare each group with the remaining eligible rows. A positive difference means a higher value in the group. The review threshold flags the size of a difference. An adjusted p-value of 0.05 or less flags statistical evidence after allowing for multiple checks. The ranges describe individual comparisons."
                 )
             line(
-                "These checks use the full test set. Small groups can give uncertain estimates. A difference alone cannot establish unfairness."
+                "These checks use eligible test rows. Small groups can give uncertain estimates. A difference alone cannot establish unfairness."
+                if a.schema_version >= 10
+                else "These checks use the full test set. Small groups can give uncertain estimates. A difference alone cannot establish unfairness."
             )
             for text in summary_lines:
                 line(text)
@@ -499,6 +542,9 @@ def render_reports(a, ev, context):
             "predicted_labels",
         },
     )
+    if a.schema_version < 10:
+        for key in ("intersections", "fairness_rate_gap", "fairness_mae_gap"):
+            evidence["options"].pop(key)
     if a.schema_version < 9:
         evidence.pop("input_checks", None)
         evidence["options"].pop("unavailable_at_prediction")

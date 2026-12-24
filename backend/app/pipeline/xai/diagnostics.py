@@ -7,6 +7,8 @@ from .contracts import Finding, InputCheck
 from .fairness import (
     adjust_findings,
     class_rates,
+    eligible_groups,
+    group_name,
     mae_difference,
     rate_difference,
     wilson,
@@ -170,27 +172,35 @@ def leakage_checks(add, a, prepared, pred, labels):
 
 def group_checks(add, a, test, y, pred, labels):
     opts = a.options
-    loss = (pred != y).astype(float) if labels else np.abs(pred - y.astype(float))
     metric = "error rate" if labels else "mean absolute error"
-    overall = float(loss.mean())
     rate_budget = opts.max_class_rate_checks
     skipped_groups = 0
     for kind, columns in [("segment", opts.segments), ("fairness", opts.protected)]:
         if not columns:
             a.limitations.append(f"No {kind} columns supplied. No assessment.")
-        for column in dict.fromkeys(columns):
-            if column not in test or test[column].nunique(dropna=False) > 30:
-                add(
-                    "limitation",
-                    f"{column} absent or more than 30 groups. Supply approved discrete groups.",
-                    len(test),
-                )
+        specs = [(c,) for c in dict.fromkeys(columns)]
+        if kind == "fairness":
+            specs.extend(opts.intersections)
+        for spec in specs:
+            column = " and ".join(spec)
+            selection = eligible_groups(add, test, spec, kind == "fairness")
+            if selection is None:
                 continue
-            for group, idx in test.groupby(
-                column, observed=True, dropna=False
-            ).indices.items():
+            keep, groups = selection
+            actual, predicted = y[keep], pred[keep]
+            if labels:
+                loss = (predicted != actual).astype(float)
+            else:
+                residual = predicted - actual.astype(float)
+                loss = np.abs(residual)
+            overall = float(loss.mean())
+            threshold = opts.gap if labels else opts.gap * overall
+            if kind == "fairness":
+                override = opts.fairness_rate_gap if labels else opts.fairness_mae_gap
+                threshold = override or threshold
+            for group, idx in groups.items():
                 n = len(idx)
-                rest = len(test) - n
+                rest = len(loss) - n
                 if n < opts.minimum_group or rest < opts.minimum_group:
                     add(
                         "limitation",
@@ -201,11 +211,10 @@ def group_checks(add, a, test, y, pred, labels):
                     )
                     continue
                 values = loss[idx]
-                other = np.ones(len(test), dtype=bool)
+                other = np.ones(len(loss), dtype=bool)
                 other[idx] = False
                 other_loss = loss[other].mean()
                 gap = values.mean() - other_loss
-                threshold = opts.gap if labels else opts.gap * overall
                 flag = gap > threshold if kind == "segment" else abs(gap) > threshold
                 stats = {
                     "group_loss": values.mean(),
@@ -227,8 +236,12 @@ def group_checks(add, a, test, y, pred, labels):
                 else:
                     stats["mae_standard_error"] = values.std(ddof=1) / np.sqrt(n)
                     stats.update(mae_difference(values, loss[other]))
-                display = "(missing)" if pd.isna(group) else str(group)
-                name = f"{column}={display}"
+                    if kind == "fairness":
+                        stats.update(
+                            group_signed_error=residual[idx].mean(),
+                            other_signed_error=residual[other].mean(),
+                        )
+                name = group_name(spec, group)
                 add(
                     kind,
                     f"{name}, {metric} versus remaining rows, {'review' if flag else 'within threshold'}",
@@ -241,7 +254,9 @@ def group_checks(add, a, test, y, pred, labels):
                         skipped_groups += 1
                         continue
                     rate_budget -= cost
-                    class_rates(add, opts, column, name, other, y, pred, labels)
+                    class_rates(
+                        add, opts, column, name, other, actual, predicted, labels
+                    )
     if skipped_groups:
         add(
             "limitation",
