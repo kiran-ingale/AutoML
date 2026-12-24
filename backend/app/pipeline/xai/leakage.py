@@ -1,7 +1,125 @@
-"""Explicit split checks and a training-only screen for near copies of a class."""
+"""Bounded leakage screens using training inputs and explicit split metadata."""
+
+from itertools import combinations
 
 import numpy as np
 import pandas as pd
+
+from .contracts import InputCheck
+
+
+def check_availability(add, audit, prepared):
+    names = audit.options.unavailable_at_prediction
+    if names is None:
+        return InputCheck(
+            status="skipped",
+            detail="No information was supplied about which inputs arrive too late.",
+        )
+    train = prepared.X_train_raw
+    present = [name for name in names if name in train]
+    missing = len(names) - len(present)
+    if present:
+        add(
+            "leakage",
+            "The following training inputs were declared unavailable at prediction time: "
+            + ", ".join(present)
+            + ".",
+            len(train),
+            late_inputs=len(present),
+        )
+    return InputCheck(
+        status="partial" if missing else "completed",
+        checked=len(names),
+        matches=len(present),
+        detail=f"Compared {len(names)} declared late inputs with the training columns. "
+        f"{len(present)} present. {missing} absent. Only supplied names were checked."
+        + (" Check spelling and removed columns." if missing else ""),
+    )
+
+
+def _real(series):
+    return series.dtype.kind in "iuf"
+
+
+def _values(series):
+    # Allow exact float64 conversion and addition of two safe integer operands.
+    values = series.to_numpy(dtype=np.float64, na_value=np.nan)
+    if not np.isfinite(values).all() or np.abs(values).max() > 2**52:
+        return None
+    return values
+
+
+def check_pair_sums(add, audit, prepared):
+    """Test all eligible pairs or skip the scan. Never accept a sampled match."""
+    train, target = prepared.X_train_raw, prepared.y_train
+    n = len(train)
+
+    def skip(reason):
+        return InputCheck(status="skipped", detail=reason)
+
+    if (
+        not train.index.equals(target.index)
+        or not train.index.is_unique
+        or not train.columns.is_unique
+    ):
+        return skip(
+            "Training inputs and answers need unique, aligned rows and unique column names."
+        )
+    if n < 20 or not _real(target):
+        return skip("This check needs at least 20 training rows and a numeric target.")
+    numeric = [c for c in train if _real(train[c])]
+    width = len(numeric)
+    if width < 2 or width > 32:
+        return skip(f"Found {width} numeric inputs. This check supports 2 to 32.")
+    work = n * width * (width - 1) // 2
+    if work > audit.options.max_pair_cells:
+        return skip(
+            f"Checking every numeric pair would require {work:,} row comparisons, above the configured limit."
+        )
+    y = _values(target)
+    if y is None or y.min() == y.max():
+        return skip(
+            "The training target is constant, missing, nonfinite or outside the supported numeric range."
+        )
+    columns = {}
+    excluded = 0
+    for name in numeric:
+        values = _values(train[name])
+        if values is None:
+            excluded += 1
+        elif values.min() != values.max():
+            columns[name] = values
+    if len(columns) < 2:
+        return skip(
+            "Fewer than two varying numeric inputs have complete values in the supported range."
+        )
+    hits = []
+    for left, right in combinations(columns, 2):
+        if np.array_equal(columns[left] + columns[right], y):
+            hits.append((left, right))
+    checked = len(columns) * (len(columns) - 1) // 2
+    if hits:
+        examples = ", ".join(f"{a} + {b}" for a, b in hits[:3])
+        add(
+            "leakage",
+            f"Two inputs add up to the target on all {n:,} training rows. "
+            f"Matching pairs ({len(hits)} total, up to three shown): {examples}.",
+            n,
+            exact_sum_pairs=len(hits),
+            pairs_checked=checked,
+        )
+    return InputCheck(
+        status="partial" if excluded else "completed",
+        checked=checked,
+        matches=len(hits),
+        detail=f"Checked {checked} pairs of varying numeric inputs on {n:,} training rows. "
+        f"Exact sums found: {len(hits)}."
+        + (
+            f" Omitted {excluded} inputs with missing, nonfinite or out-of-range values."
+            if excluded
+            else ""
+        ),
+    )
 
 
 def check_partitions(add, audit, prepared):

@@ -18,6 +18,8 @@ Read the [Phase 8B study guide](phase-8b.md) and [measured results](phase-8b-res
 
 Use [Phase 8C](phase-8c.md) to build and read the four-page research comparison from the saved Phase 8B runs.
 
+Read [Phase 9A](phase-9a.md) for late inputs, exact target sums, scan limits and the real Bank and Bike validation results.
+
 ## Run a first example
 
 See the [Phase 5 guide](phase-5.md) for summary, standard and detailed reports, model comparisons, warning priorities and individual prediction explanations.

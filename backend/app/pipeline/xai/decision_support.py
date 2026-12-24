@@ -7,6 +7,8 @@ from .report_language import warnings
 
 PRIORITY = ("Critical", "Warning", "Caution", "Information")
 REVIEW_FLAGS = {
+    "An input arrives too late",
+    "Inputs may give away the answer",
     "The leading factors changed across samples",
     "Training classes are uneven",
     "Possible data leakage needs review",
@@ -72,6 +74,17 @@ def assess(audit, result, route):
         if title == "The supplied evidence does not match this run":
             level = "Critical"
         add(level, title, explanation, *actions)
+    if audit.schema_version >= 9:
+        for key, check in audit.input_checks.items():
+            if check.status in {"partial", "skipped"}:
+                add(
+                    "Caution",
+                    "Leakage screening was limited",
+                    check.detail,
+                    "Confirm which original inputs are unavailable at prediction time."
+                    if key == "availability"
+                    else "Review how the target was calculated and check the omitted inputs separately.",
+                )
     if (
         audit.schema_version >= 8
         and audit.performance

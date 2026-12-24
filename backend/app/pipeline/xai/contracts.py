@@ -40,6 +40,10 @@ class Options(Contract):
     batch_size: int = Field(default=256, gt=0, le=2000)
     max_class_rate_checks: int = Field(default=500, ge=0, le=500)
     max_proxy_cells: int = Field(default=10_000_000, ge=0, le=10_000_000)
+    max_pair_cells: int = Field(default=10_000_000, ge=0, le=10_000_000, strict=True)
+    unavailable_at_prediction: list[Annotated[str, Field(min_length=1)]] | None = Field(
+        default=None, max_length=2000
+    )
     adaptive_sample: bool = False
     max_array_bytes: int | None = Field(default=None, gt=0)
     max_analysis_seconds: FiniteFloat | None = Field(default=None, gt=0)
@@ -58,6 +62,9 @@ class Options(Contract):
 
     @model_validator(mode="after")
     def check_sampling(self):
+        names = self.unavailable_at_prediction or []
+        if len(set(names)) != len(names) or any(not name.strip() for name in names):
+            raise ValueError("Use unique, nonblank original input names")
         if self.sampling == "group":
             if (
                 not self.sampling_group
@@ -324,8 +331,26 @@ class Performance(Contract):
     array_bytes: int = Field(default=0, ge=0)
 
 
+class InputCheck(Contract):
+    status: Literal["completed", "partial", "skipped", "failed"]
+    detail: str
+    checked: int = Field(default=0, ge=0)
+    matches: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def check_counts(self):
+        if self.matches > self.checked or (
+            self.status in {"skipped", "failed"} and self.checked
+        ):
+            raise ValueError("Invalid input check counts")
+        return self
+
+
 class Audit(Contract):
-    schema_version: Literal[1, 2, 3, 4, 5, 6, 7, 8] = 8
+    schema_version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9] = 9
+    input_checks: dict[Literal["availability", "pair_sum"], InputCheck] = Field(
+        default_factory=dict
+    )
     performance: Performance | None = None
     predicted_labels: list[str] = []
     run_id: UUID

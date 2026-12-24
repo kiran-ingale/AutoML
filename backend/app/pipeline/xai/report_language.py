@@ -365,6 +365,29 @@ def warnings(audit, result):
                 )
             )
         if finding.kind == "leakage":
+            if finding.measures.get("late_inputs"):
+                items.append(
+                    (
+                        "An input arrives too late",
+                        finding.detail
+                        + " A score using this information may be too optimistic.",
+                        [
+                            "Confirm the prediction time with the data owner. Remove unavailable inputs, retrain and evaluate again."
+                        ],
+                    )
+                )
+                continue
+            if finding.measures.get("exact_sum_pairs"):
+                items.append(
+                    (
+                        "Inputs may give away the answer",
+                        finding.detail + " This pattern alone cannot prove leakage.",
+                        [
+                            "Check when both inputs are recorded. Remove any parts of the answer that arrive too late, then retrain and evaluate again."
+                        ],
+                    )
+                )
+                continue
             items.append(
                 (
                     "Possible data leakage needs review",

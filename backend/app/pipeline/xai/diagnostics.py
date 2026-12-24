@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 
-from .contracts import Finding
+from .contracts import Finding, InputCheck
 from .fairness import (
     adjust_findings,
     class_rates,
@@ -11,7 +11,12 @@ from .fairness import (
     rate_difference,
     wilson,
 )
-from .leakage import check_partitions, check_proxies
+from .leakage import (
+    check_availability,
+    check_pair_sums,
+    check_partitions,
+    check_proxies,
+)
 
 
 def class_checks(add, prepared, pred, labels):
@@ -251,12 +256,21 @@ def diagnose(a, prepared, reference, pred, labels):
 
     def run(name, fn, *args):
         try:
-            fn(add, *args)
+            return fn(add, *args)
         except Exception as exc:  # noqa: BLE001 - preserve other independent checks
             a.limitations.append(
                 f"Diagnostics incomplete for {name} ({type(exc).__name__})."
             )
+            return None
 
+    a.input_checks = {}
+    for key, name, fn in (
+        ("availability", "input availability", check_availability),
+        ("pair_sum", "target sums", check_pair_sums),
+    ):
+        a.input_checks[key] = run(name, fn, a, prepared) or InputCheck(
+            status="failed", detail=f"Could not finish the check for {name}."
+        )
     if labels:
         run("class performance", class_checks, prepared, pred, labels)
     run("duplicate screening", duplicate_checks, a, prepared, reference)

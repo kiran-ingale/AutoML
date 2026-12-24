@@ -228,6 +228,11 @@ def render_reports(a, ev, context):
                 "Measured seconds by step (excluding report writing). "
                 + ", ".join(f"{k} {v:.4f}" for k, v in perf.seconds.items())
             )
+    if a.schema_version >= 9 and a.input_checks:
+        section("Could the inputs reveal the answer?")
+        for key, check in a.input_checks.items():
+            label = "Input availability" if key == "availability" else "Two-input sums"
+            line(f"{label} — {check.status}. {check.detail}")
     section("Warnings and suggested actions")
     if decision:
         alerts = [
@@ -494,6 +499,10 @@ def render_reports(a, ev, context):
             "predicted_labels",
         },
     )
+    if a.schema_version < 9:
+        evidence.pop("input_checks", None)
+        evidence["options"].pop("unavailable_at_prediction")
+        evidence["options"].pop("max_pair_cells")
     if a.schema_version < 8:
         evidence.pop("performance", None)
         for key in (
