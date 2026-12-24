@@ -16,6 +16,8 @@ See [Phase 8A](phase-8a.md) for six UCI development pilots, [source checks](data
 
 Read the [Phase 8B study guide](phase-8b.md) and [measured results](phase-8b-results.md) for the three-model comparison, feature shuffling, group diagnostics and leakage controls.
 
+Use [Phase 8C](phase-8c.md) to build and read the four-page research comparison from the saved Phase 8B runs.
+
 ## Run a first example
 
 See the [Phase 5 guide](phase-5.md) for summary, standard and detailed reports, model comparisons, warning priorities and individual prediction explanations.

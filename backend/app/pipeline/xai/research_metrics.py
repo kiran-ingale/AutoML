@@ -97,7 +97,8 @@ def checked_trial(folder, *, control=False):
     if (
         set(row["probe_ids"]) & set(audit.explained_indices)
         or len(row["probe_ids"]) != min(256, row["test"] - row["explained"])
-        or len(set(row["probe_ids"])) != row["faithfulness"]["rows"]
+        or len(set(row["probe_ids"])) != len(row["probe_ids"])
+        or len(row["probe_ids"]) != row["faithfulness"]["rows"]
     ):
         raise ValueError("Overlapping or duplicated perturbation rows")
     row["fairness"] = [f.model_dump() for f in audit.findings if f.kind == "fairness"]
@@ -160,9 +161,8 @@ def aggregate(rows):
     }
 
 
-def summarize(root):
-    configs = []
-    fairness = []
+def checked_series(root):
+    """Read matched model runs without writing or trusting a summary CSV."""
     for name in SOURCES:
         shared = None
         for engine in ENGINES:
@@ -172,19 +172,26 @@ def summarize(root):
             if shared is not None and shared != fingerprint:
                 raise ValueError("Engine comparison has mismatched rows")
             shared = fingerprint
-            configs.append(config)
-            for row in rows:
-                for finding in row["fairness"]:
-                    fairness.append(
-                        {
-                            "dataset": name,
-                            "engine": engine,
-                            "seed": row["training_seed"],
-                            "detail": finding["detail"],
-                            "rows": finding["rows"],
-                            **finding["measures"],
-                        }
-                    )
+            yield config, rows
+
+
+def summarize(root):
+    configs = []
+    fairness = []
+    for config, rows in checked_series(root):
+        configs.append(config)
+        for row in rows:
+            for finding in row["fairness"]:
+                fairness.append(
+                    {
+                        "dataset": config["dataset"],
+                        "engine": config["engine"],
+                        "seed": row["training_seed"],
+                        "detail": finding["detail"],
+                        "rows": finding["rows"],
+                        **finding["measures"],
+                    }
+                )
     for name in ["bank", "bike"]:
         control = checked_trial(root / "controls" / name, control=True)
         reference = json.loads(

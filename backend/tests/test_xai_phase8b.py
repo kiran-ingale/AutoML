@@ -131,6 +131,14 @@ def test_verified_and_independent(tmp_path, engine):
     with pytest.raises(ValueError, match="Overlapping"):
         checked_trial(folder)
 
+    result["probe_ids"] = verified["probe_ids"].copy()
+    result["probe_ids"][0] = result["probe_ids"][1]
+    result["faithfulness"]["rows"] -= 1
+    path.write_text(json.dumps(result))
+    with pytest.raises(ValueError, match="duplicated"):
+        checked_trial(folder)
+
+    result["faithfulness"]["rows"] += 1
     result["probe_ids"] = verified["probe_ids"]
     result["faithfulness"]["mean_shift"]["top"] += 1
     path.write_text(json.dumps(result))
