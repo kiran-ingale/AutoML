@@ -288,12 +288,16 @@ def _calculate(
     route,
     model_artifact,
     source_reference,
+    *,
+    legacy_stability=False,
 ):
     path = Path(evaluation_path)
     source = path.read_bytes()
     ev = EvaluationArtifact.model_validate_json(source)
     opts = options or Options()
     a = _new_audit(ev, source, opts)
+    if legacy_stability:
+        a.schema_version = 14
     opts = a.options
     a.performance = Performance(sample_limit=opts.sample)
     timer = Timer(a.performance, opts.max_analysis_seconds)
@@ -412,7 +416,7 @@ def _calculate(
                     timer,
                 )
             with timer.stage("stability"):
-                a.stability = check_stability(a, contributions)
+                a.stability = check_stability(a, contributions, test)
             if r.class_labels:
                 names = {label: str(label) for label in r.class_labels}
                 a.predicted_labels = [

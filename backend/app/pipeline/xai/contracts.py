@@ -222,12 +222,71 @@ class FeatureStability(Contract):
         return self
 
 
+def ranking_scope(importance, limit):
+    """Count meaningful places and identify a unique leader at report precision."""
+    peak = max(importance.values())
+    active = sum(v > peak * 1e-12 for v in importance.values())
+    leaders = [
+        key for key, v in importance.items() if math.isclose(v, peak, rel_tol=1e-12)
+    ]
+    return min(limit, active), leaders[0] if len(leaders) == 1 else None
+
+
+class RankEvidence(Contract):
+    places: int = Field(ge=0)
+    filled_places: int = Field(ge=0)
+    overlap_p05: Fraction | None
+    overlap_p95: Fraction | None
+    leader: str | None
+    outright_first: int | None = Field(ge=0)
+    tied_first: int | None = Field(ge=0)
+    margin_p05: FiniteFloat | None
+    margin_p95: FiniteFloat | None
+
+    def validate_ranking(self, output, ranking, repeats, limit):
+        if ranking_scope(output.importance, limit) != (self.places, self.leader):
+            raise ValueError("Ranking does not match observed importance")
+        valid = ranking.defined_correlations
+        if not (valid <= self.filled_places <= valid * self.places):
+            raise ValueError("Inconsistent number of filled ranking places")
+        if valid and len(set(output.importance.values())) == 1:
+            raise ValueError("Equal reference values cannot define a ranking")
+        if valid:
+            if (
+                self.overlap_p05 is None
+                or self.overlap_p95 is None
+                or self.overlap_p05 > self.overlap_p95
+            ):
+                raise ValueError("Invalid overlap range")
+        elif self.overlap_p05 is not None or self.overlap_p95 is not None:
+            raise ValueError("Overlap unavailable without comparable ranks")
+        fields = (
+            self.outright_first,
+            self.tied_first,
+            self.margin_p05,
+            self.margin_p95,
+        )
+        if self.leader is None:
+            if any(v is not None for v in fields):
+                raise ValueError(
+                    "Tied leaders cannot have individual retention evidence"
+                )
+        elif (
+            None in fields
+            or self.outright_first + self.tied_first > repeats
+            or self.margin_p05 > self.margin_p95
+            or self.outright_first > valid
+        ):
+            raise ValueError("Invalid first-place evidence")
+
+
 class RankingStability(Contract):
     label: str
     features: dict[str, FeatureStability] = Field(min_length=2)
     mean_spearman: Annotated[FiniteFloat, Field(ge=-1, le=1)] | None
     defined_correlations: int = Field(ge=0)
     mean_overlap: Fraction | None
+    evidence: RankEvidence | None = None
 
 
 class Stability(Contract):
@@ -287,9 +346,27 @@ class Stability(Contract):
                 or (ranking.mean_overlap is None) != (ranking.defined_correlations == 0)
             ):
                 raise ValueError("Inconsistent number of rank comparisons")
+            expected_places = self.top_k
+            if audit.schema_version >= 15:
+                if ranking.evidence is None:
+                    raise ValueError("Missing ranking uncertainty evidence")
+                ranking.evidence.validate_ranking(
+                    output, ranking, self.repeats, self.top_k
+                )
+                expected_places = ranking.evidence.filled_places / self.repeats
+                for name, score in output.importance.items():
+                    frequency = ranking.features[name].top_k_frequency
+                    if (
+                        (score == 0 and frequency != 0)
+                        or frequency
+                        > ranking.defined_correlations / self.repeats + 1e-12
+                    ):
+                        raise ValueError("Inconsistent feature placement frequency")
+            elif ranking.evidence is not None:
+                raise ValueError("Unexpected ranking evidence on earlier schema")
             if not math.isclose(
                 math.fsum(f.top_k_frequency for f in ranking.features.values()),
-                self.top_k,
+                expected_places,
                 abs_tol=1e-8,
             ):
                 raise ValueError("Top feature frequencies do not sum to k")
@@ -396,7 +473,7 @@ class InputCheck(Contract):
 
 
 class Audit(Contract):
-    schema_version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] = 14
+    schema_version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] = 15
     input_checks: dict[Literal["availability", "pair_sum"], InputCheck] = Field(
         default_factory=dict
     )

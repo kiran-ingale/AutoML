@@ -35,6 +35,7 @@ def reproduce_explanations(
         context.route,
         model_artifact,
         trusted_reference,
+        legacy_stability=saved.schema_version < 15,
     )
     if replay.status != "completed":
         raise ValueError(f"Replay did not complete. {replay.reason}")

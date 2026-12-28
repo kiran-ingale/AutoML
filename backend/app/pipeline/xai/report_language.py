@@ -3,6 +3,7 @@
 from scipy.special import expit, softmax
 
 from .fairness import exceeds
+from .stability import effective_rows
 
 
 def class_name(label, result, profile):
@@ -173,7 +174,7 @@ def sampling_summary(audit, result):
     yield "Individual examples and dot charts use selected rows without weighting. They may differ from the overall pattern."
 
 
-def stability_summary(check):
+def stability_summary(check, design=None):
     if check.status != "completed":
         yield "Ranking stability was not measured. " + check.reason
         return
@@ -183,17 +184,49 @@ def stability_summary(check):
     )
     if check.method == "stratified_bootstrap":
         yield "We drew rows within each sampled group and kept its original share of the test set."
-    yield (
-        f"We compared the top {check.top_k} against the original ranking. Tied factors share the available places. "
-        "The ranges below show the middle 90% of resampled averages."
-    )
+    if check.rankings and check.rankings[0].evidence is not None:
+        yield (
+            f"We compared up to {check.top_k} leading factors per output. Ties share places. Factors with no measurable contribution receive no place. "
+            "The ranges below show the middle 90% of resampled averages."
+        )
+        if design is not None and design.weights is not None:
+            yield (
+                f"The weights give an effective sample size of {effective_rows(design):.1f} out of {sum(design.selected)} rows. "
+                "This describes how concentrated the weights are. It cannot confirm that the rows are independent."
+            )
+        yield "These checks concern average feature importance. They do not measure uncertainty in an individual prediction."
+    else:
+        yield (
+            f"We compared the top {check.top_k} against the original ranking. Tied factors share the available places. "
+            "The ranges below show the middle 90% of resampled averages."
+        )
     yield (
         "This checks sensitivity to the rows we have. It cannot show how the model will behave after retraining or on new data. "
         "The ranges are descriptive and do not measure prediction accuracy."
     )
 
 
+def leader_text(ranking, repeats):
+    e = ranking.evidence
+    if not e.places:
+        return "No factor had a measurable contribution. There is no leading factor to compare."
+    if e.leader is None:
+        return "Several factors shared first place. The evidence does not identify a single leader."
+    return (
+        f"{e.leader} ranked first on its own in {e.outright_first} of {repeats} resamples and shared first place in {e.tied_first}. "
+        "The leading factors can stay the same while their order changes."
+    )
+
+
 def ranking_summary(ranking, repeats):
+    evidence = ranking.evidence
+    if evidence is not None:
+        yield leader_text(ranking, repeats)
+        if evidence.leader is not None:
+            yield (
+                f"The middle 90% of differences between its average importance and the strongest competing factor ranged from {evidence.margin_p05:.4g} to {evidence.margin_p95:.4g}. "
+                "A negative difference means a competitor ranked higher."
+            )
     if ranking.mean_overlap is None:
         yield "There was no usable ranking comparison. Equal scores cannot distinguish factors."
         return
@@ -201,6 +234,8 @@ def ranking_summary(ranking, repeats):
         f"On average, {ranking.mean_overlap:.1%} of the leading places matched the original list "
         f"across {ranking.defined_correlations} of {repeats} samples with comparable rankings."
     )
+    if evidence is not None:
+        yield f"For {evidence.places} leading places, the middle 90% of the overlap results ranged from {evidence.overlap_p05:.1%} to {evidence.overlap_p95:.1%}."
     yield (
         f"The average rank correlation was {ranking.mean_spearman:.3f}. "
         "A value of 1 means the same order, 0 means no consistent rank relationship and -1 means the reverse order."
@@ -322,6 +357,37 @@ def warnings(audit, result):
         )
     elif check and check.status == "completed":
         for ranking in check.rankings:
+            e = ranking.evidence
+            if (
+                e is not None
+                and e.places
+                and (e.leader is None or e.outright_first < 0.8 * check.repeats)
+            ):
+                items.append(
+                    (
+                        "First place is uncertain",
+                        f"For output {ranking.label}. "
+                        + leader_text(ranking, check.repeats)
+                        + " We flag ties or an outright first-place rate below 80% for review.",
+                        [
+                            "Review the strongest factors together. Avoid basing decisions on just one factor."
+                        ],
+                    )
+                )
+            if (
+                e is not None
+                and e.overlap_p05 is not None
+                and e.overlap_p05 < 0.70 <= ranking.mean_overlap
+            ):
+                items.append(
+                    (
+                        "Some samples had different leading factors",
+                        f"For output {ranking.label}, average overlap was {ranking.mean_overlap:.1%}, but the lower end of the middle 90% was {e.overlap_p05:.1%}, below the 70% review guideline.",
+                        [
+                            "Check whether a larger representative sample gives a more consistent list."
+                        ],
+                    )
+                )
             if ranking.defined_correlations < check.repeats:
                 items.append(
                     (

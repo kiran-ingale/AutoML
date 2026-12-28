@@ -10,6 +10,8 @@ REVIEW_FLAGS = {
     "An input arrives too late",
     "Inputs may give away the answer",
     "The leading factors changed across samples",
+    "First place is uncertain",
+    "Some samples had different leading factors",
     "Training classes are uneven",
     "Possible data leakage needs review",
     "Performance differs for a group",

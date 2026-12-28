@@ -14,6 +14,7 @@ from .report_contracts import ReportContext, score_rows
 from .report_language import (
     class_name,
     individual_explanation,
+    leader_text,
     overview,
     prediction_text,
     ranking_summary,
@@ -403,6 +404,11 @@ def render_reports(a, ev, context):
                     + ", ".join(names[:3])
                     + "."
                 )
+            if a.schema_version >= 15 and a.stability:
+                if a.stability.status == "completed":
+                    line(leader_text(a.stability.rankings[0], a.stability.repeats))
+                else:
+                    line("Ranking stability was not measured. " + a.stability.reason)
             if len(a.outputs) > 1:
                 line(
                     "This summary covers the first class output. Choose standard or detailed for all classes."
@@ -450,7 +456,7 @@ def render_reports(a, ev, context):
             line(text)
     if a.stability:
         section("How much does the ranking change?")
-        for text in stability_summary(a.stability):
+        for text in stability_summary(a.stability, a.sampling):
             line(text)
     targeted = a.sampling and a.sampling.scope == "targeted"
     section(
@@ -531,9 +537,19 @@ def render_reports(a, ev, context):
             html.append(f'<meter min="0" max="{maximum}" value="{value}"></meter>')
             if ranking:
                 feature = ranking.features[name]
-                line(
-                    f"Resampled range {feature.p05:.4g} to {feature.p95:.4g}. Share of a top {a.stability.top_k} place across samples {feature.top_k_frequency:.1%}."
-                )
+                if ranking.evidence is not None:
+                    line(
+                        f"Resampled range {feature.p05:.4g} to {feature.p95:.4g}. "
+                        + (
+                            f"Share of a top {ranking.evidence.places} place across all resamples {feature.top_k_frequency:.1%}."
+                            if ranking.defined_correlations
+                            else "Ranking unavailable."
+                        )
+                    )
+                else:
+                    line(
+                        f"Resampled range {feature.p05:.4g} to {feature.p95:.4g}. Share of a top {a.stability.top_k} place across samples {feature.top_k_frequency:.1%}."
+                    )
         if include:
             shown = output.examples[: a.options.report_examples]
             line(

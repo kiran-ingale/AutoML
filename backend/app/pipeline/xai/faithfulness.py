@@ -29,9 +29,14 @@ def agreement(left, right, k=5):
     a, b = [np.array([table[c] for c in left]) for table in (left, right)]
     if not np.isfinite([a, b]).all() or (a < 0).any() or (b < 0).any():
         raise ValueError("Expected finite, nonnegative importance")
+    # Use a symmetric denominator. Shared zeroes cannot inflate agreement.
+    for scores in (a, b):
+        scores[scores <= 1e-12 * scores.max()] = 0
+        scores[np.isclose(scores, scores.max(), atol=0, rtol=1e-12)] = scores.max()
+    k = min(k, max(int(np.count_nonzero(a)), int(np.count_nonzero(b))))
     if not k or not np.ptp(a) or not np.ptp(b):
         return {"spearman": None, "overlap": None, "k": k}
-    rho, overlap, _ = compare_ranks(a, b[None, :], k)
+    rho, overlap, _ = compare_ranks(a, b[None, :], k, positive_only=True)
     return {"spearman": round(float(rho[0]), 15), "overlap": float(overlap[0]), "k": k}
 
 

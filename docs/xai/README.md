@@ -1,5 +1,7 @@
 # XAI on the xai branch
 
+See [Phase 10C](phase-10c.md) for ranking stability, uncertain first-place explanations and real-data checks.
+
 See [Phase 10B](phase-10b.md) for unfamiliar tables, CSV conventions, validation warnings and real-data checks.
 
 See [Phase 10A](phase-10a.md) for mathematical checks, rerun guidance for custom XGBoost missing values and model-backed explanation verification.

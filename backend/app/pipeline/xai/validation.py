@@ -16,8 +16,8 @@ from backend.app.schemas.evaluation import EvaluationArtifact
 
 from .contracts import Audit, Options
 from .experiments import BUILTIN, EXTERNAL, SYNTHETIC, experiment, named_pipeline
+from .faithfulness import agreement
 from .runner import run_audit
-from .stability import compare_ranks
 from .trees import explain
 from .verification import verify_bundle
 
@@ -41,18 +41,13 @@ def stability(audit, model, X, labels, repeats=3):
     for output_index, output in enumerate(audit.outputs):
         names = list(output.importance)
         for i in range(1, repeats):
-            a = np.array(
-                [results[0].outputs[output_index].importance[c] for c in names]
-            )
-            b = np.array(
-                [results[i].outputs[output_index].importance[c] for c in names]
-            )
-            k = min(audit.options.stability_top_k, len(a) // 2)
+            a = results[0].outputs[output_index].importance
+            b = results[i].outputs[output_index].importance
+            k = min(audit.options.stability_top_k, len(names) // 2)
             corr = overlap = None
             if k:
-                rho, shared, _ = compare_ranks(a, b[None, :], k)
-                if np.isfinite(rho[0]):
-                    corr, overlap = float(rho[0]), float(shared[0])
+                result = agreement(a, b, k)
+                corr, overlap, k = result["spearman"], result["overlap"], result["k"]
             comparisons.append(
                 {
                     "output": output.label,
