@@ -21,7 +21,7 @@ The module explains fitted models using the exact raw features and partition fro
 | TabPFN and TabICL | MATLAB explanations unavailable pending real verification |
 | Nested objects, images, text embeddings, multioutput targets | Outside the current tabular contract |
 | Timestamps, dates, durations and complex numbers | Raw typed features require a verified transformation. Date-like strings are left as strings |
-| Unfamiliar CSVs | The offline helper checks UTF-8 headers, duplicate names, record widths and limits before loading the table. A valid saved evaluation can still be reported if preparation fails |
+| Unfamiliar CSVs | The offline helper checks UTF-8 headers, ambiguous names, record widths and limits. Use the [original CSV conventions](phase-10b.md) for separators, decimal marks, text labels and integer widths. A valid saved evaluation remains available if preparation fails |
 | Arbitrary external indices | Must conform to Module 08 integer row-index contract |
 
 ## Configurable budgets

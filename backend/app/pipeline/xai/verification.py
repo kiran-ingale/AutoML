@@ -119,7 +119,11 @@ def verify_bundle(folder, *, trusted_reference=None):
     images = ImageReferences()
     images.feed((folder / "audit.html").read_text(encoding="utf-8"))
     markdown = (folder / "audit.md").read_text(encoding="utf-8")
-    references = images.paths + re.findall(r"!\[[^\]]*\]\(([^)]+)\)", markdown)
+    # Indented audit values are literal Markdown code, including feature
+    # names that happen to look like image references.
+    references = images.paths + re.findall(
+        r"^!\[[^\]]*\]\(([^)]+)\)", markdown, re.MULTILINE
+    )
     if (folder / "audit-print.html").exists():
         printed = ImageReferences()
         printed.feed((folder / "audit-print.html").read_text(encoding="utf-8"))

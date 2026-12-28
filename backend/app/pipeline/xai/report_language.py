@@ -274,6 +274,31 @@ def risk_summary(audit):
 def warnings(audit, result):
     """Return title, explanation and actions only for evidence-supported flags."""
     items = []
+    if audit.schema_version >= 14:
+        for note in audit.limitations:
+            if (
+                "inputs have no observed test values" in note
+                or "outside the training range" in note
+            ):
+                items.append(
+                    (
+                        "Test inputs differ from training",
+                        note,
+                        [
+                            "Check units, missing values and how the data was collected before relying on these predictions."
+                        ],
+                    )
+                )
+            elif "test cells contain categories unseen in training" in note:
+                items.append(
+                    (
+                        "New categories appeared in testing",
+                        note,
+                        [
+                            "Check results for new categories separately. The fitted model may treat them as unknown."
+                        ],
+                    )
+                )
     if any(f.measures.get("dependent_rows") for f in audit.findings):
         items.append(
             (

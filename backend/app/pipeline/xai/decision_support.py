@@ -71,6 +71,8 @@ def assess(audit, result, route):
 
     for title, explanation, actions in warnings(audit, result):
         level = "Warning" if title in REVIEW_FLAGS else "Caution"
+        if title == "Test inputs differ from training":
+            level = "Warning"
         if (
             audit.schema_version >= 10
             and title == "Prediction rates differ for a group"

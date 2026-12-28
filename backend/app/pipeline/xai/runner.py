@@ -314,7 +314,9 @@ def _calculate(
                 opts,
                 r,
                 max(prepared.summary.original_rows, len(train) + len(test)),
-                max(train.shape[1], test.shape[1]),
+                max(
+                    prepared.summary.input_feature_count, train.shape[1], test.shape[1]
+                ),
             )
             if path.parent.parent.name == "attempts" and (
                 path.parent.name != str(ev.attempt_id)
