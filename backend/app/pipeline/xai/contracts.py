@@ -37,6 +37,8 @@ class Options(Contract):
     local: int = Field(default=10, ge=0, le=500)
     max_evaluation_rows: int = Field(default=100000, gt=0)
     max_source_rows: int = Field(default=1000000, gt=0)
+    max_source_cells: int = Field(default=50_000_000, gt=0, strict=True)
+    max_csv_bytes: int = Field(default=512 * 1024**2, gt=0, strict=True)
     max_features: int = Field(default=2000, gt=0)
     max_contribution_values: int = Field(default=2000000, gt=0)
     batch_size: int = Field(default=256, gt=0, le=2000)
@@ -394,7 +396,7 @@ class InputCheck(Contract):
 
 
 class Audit(Contract):
-    schema_version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] = 11
+    schema_version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] = 13
     input_checks: dict[Literal["availability", "pair_sum"], InputCheck] = Field(
         default_factory=dict
     )
@@ -469,6 +471,16 @@ class Audit(Contract):
 
     @model_validator(mode="after")
     def check_result(self):
+        if (
+            self.schema_version >= 12
+            and self.options.individual_examples == "exclude"
+            and (
+                self.options.local
+                or self.predicted_labels
+                or any(o.examples for o in self.outputs)
+            )
+        ):
+            raise ValueError("Excluded individual examples cannot be retained")
         train, test = self.training_reference_indices, self.explained_indices
         if len(train) > self.options.background or len(test) > self.options.sample:
             raise ValueError("Sample exceeds the configured row limit")

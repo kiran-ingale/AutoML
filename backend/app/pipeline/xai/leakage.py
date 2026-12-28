@@ -94,9 +94,46 @@ def check_pair_sums(add, audit, prepared):
             "Fewer than two varying numeric inputs have complete values in the supported range."
         )
     hits = []
+    rounded = []
+
+    # Keep integer comparisons exact. For decimal data allow only the
+    # rounding error of the stored operands, target and float64 addition.
+    def uncertainty(values, series):
+        if series.dtype.kind != "f":
+            return 0.0
+        dtype = getattr(series.dtype, "numpy_dtype", series.dtype)
+        return np.abs(values) * (np.finfo(dtype).eps / 2)
+
+    errors = {
+        name: uncertainty(values, train[name]) for name, values in columns.items()
+    }
+    target_error = uncertainty(y, target)
     for left, right in combinations(columns, 2):
-        if np.array_equal(columns[left] + columns[right], y):
+        total = columns[left] + columns[right]
+        if np.array_equal(total, y):
             hits.append((left, right))
+        elif any(s.dtype.kind == "f" for s in (train[left], train[right], target)):
+            mismatch = total != y
+            if not np.all(
+                (
+                    np.abs(total - y)
+                    <= errors[left]
+                    + errors[right]
+                    + target_error
+                    + np.abs(total) * (np.finfo(float).eps / 2)
+                )
+                | ~mismatch
+            ):
+                continue
+            # A one-unit discrepancy between large whole numbers is real.
+            if np.any(
+                mismatch
+                & (columns[left] == np.trunc(columns[left]))
+                & (columns[right] == np.trunc(columns[right]))
+                & (y == np.trunc(y))
+            ):
+                continue
+            rounded.append((left, right))
     checked = len(columns) * (len(columns) - 1) // 2
     if hits:
         examples = ", ".join(f"{a} + {b}" for a, b in hits[:3])
@@ -108,12 +145,21 @@ def check_pair_sums(add, audit, prepared):
             exact_sum_pairs=len(hits),
             pairs_checked=checked,
         )
+    if rounded:
+        examples = ", ".join(f"{a} + {b}" for a, b in rounded[:3])
+        add(
+            "leakage",
+            f"Two inputs add up to the target within numeric rounding on all {n:,} training rows. Check the original decimal values. Examples include {examples}.",
+            n,
+            rounded_sum_pairs=len(rounded),
+            pairs_checked=checked,
+        )
     return InputCheck(
         status="partial" if excluded else "completed",
         checked=checked,
-        matches=len(hits),
+        matches=len(hits) + len(rounded),
         detail=f"Checked {checked} pairs of varying numeric inputs on {n:,} training rows. "
-        f"Exact sums found: {len(hits)}."
+        f"Exact sums found: {len(hits)}. Additional matches within rounding: {len(rounded)}."
         + (
             f" Omitted {excluded} inputs with missing, nonfinite or out-of-range values."
             if excluded

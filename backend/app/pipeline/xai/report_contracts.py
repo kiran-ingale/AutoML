@@ -9,6 +9,13 @@ from backend.app.schemas.evaluation import Metric
 from .contracts import Contract
 
 
+def csv_label(value, schema_version):
+    """Keep spreadsheet formula prefixes inert while retaining raw labels in JSON."""
+    if schema_version >= 12 and value.lstrip().startswith(("=", "+", "-", "@", "'")):
+        return "'" + value
+    return value
+
+
 class ScoreRow(Contract):
     role: Literal["Baseline", "Selected", "Candidate"]
     model: str
@@ -56,7 +63,7 @@ class Decision(Contract):
 
 
 class ReportContext(Contract):
-    renderer_version: Literal[1, 2] = 1
+    renderer_version: Literal[1, 2, 3] = 1
     decision: Decision | None = None
     summary: dict[str, JsonValue] | None
     profile: dict[str, JsonValue] | None

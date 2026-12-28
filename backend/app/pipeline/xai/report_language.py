@@ -2,6 +2,8 @@
 
 from scipy.special import expit, softmax
 
+from .fairness import exceeds
+
 
 def class_name(label, result, profile):
     names = (profile or {}).get("class_names")
@@ -234,14 +236,29 @@ def risk_summary(audit):
             if "recall" in m:
                 yield (
                     f"The model identified {int(m['correct'])} of {finding.rows} actual cases ({m['recall']:.1%}). "
-                    f"The estimated 95% range for this rate is {m['recall_low']:.1%} to {m['recall_high']:.1%}."
+                    + (
+                        f"The estimated 95% range for this rate is {m['recall_low']:.1%} to {m['recall_high']:.1%}."
+                        if "recall_low" in m
+                        else "Repeated observations limit statistical interpretation."
+                    )
                 )
                 if "precision" not in m:
                     yield "The model never predicted this class, so precision cannot be calculated."
             elif not finding.rows:
                 yield "No test examples were available for this class."
         if finding.kind in {"segment", "fairness"} and "other_rows" in m:
-            if "group_rate" in m:
+            if m.get("dependent_rows"):
+                if "group_rate" in m:
+                    description = (
+                        f"{m['group_rate']:.1%} compared with {m['other_rate']:.1%}."
+                    )
+                elif "events" in m:
+                    description = (
+                        f"{m['group_loss']:.1%} compared with {m['other_loss']:.1%}."
+                    )
+                else:
+                    description = f"{m['group_loss']:.3g} compared with {m['other_loss']:.3g} target units."
+            elif "group_rate" in m:
                 description = f"{m['group_rate']:.1%} compared with {m['other_rate']:.1%}. Estimated 95% range for this group {m['rate_low']:.1%} to {m['rate_high']:.1%}."
             elif "error_low" in m:
                 description = f"{m['group_loss']:.1%} compared with {m['other_loss']:.1%}. Estimated 95% range for this group {m['error_low']:.1%} to {m['error_high']:.1%}."
@@ -257,6 +274,16 @@ def risk_summary(audit):
 def warnings(audit, result):
     """Return title, explanation and actions only for evidence-supported flags."""
     items = []
+    if any(f.measures.get("dependent_rows") for f in audit.findings):
+        items.append(
+            (
+                "Repeated observations affect uncertainty",
+                "Some test rows refer to the same person or item. Rates count rows. Independent-row intervals and statistical tests were withheld.",
+                [
+                    "Review results by independent person or item before drawing conclusions."
+                ],
+            )
+        )
     check = audit.stability
     if check and check.status == "failed":
         items.append(
@@ -379,7 +406,9 @@ def warnings(audit, result):
                     )
                 )
                 continue
-            if finding.measures.get("exact_sum_pairs"):
+            if finding.measures.get("exact_sum_pairs") or finding.measures.get(
+                "rounded_sum_pairs"
+            ):
                 items.append(
                     (
                         "Inputs may give away the answer",
@@ -411,10 +440,10 @@ def warnings(audit, result):
             flagged = (
                 gap is not None
                 and threshold is not None
-                and (
-                    abs(gap) > threshold
-                    if finding.kind == "fairness"
-                    else gap > threshold
+                and exceeds(
+                    abs(gap) if finding.kind == "fairness" else gap,
+                    threshold,
+                    legacy=audit.schema_version < 13,
                 )
             )
             if flagged:
@@ -479,11 +508,11 @@ def warnings(audit, result):
     recalls = [
         f for f in audit.findings if f.kind == "imbalance" and "recall" in f.measures
     ]
-    if (
-        len(recalls) > 1
-        and max(f.measures["recall"] for f in recalls)
-        - min(f.measures["recall"] for f in recalls)
-        > audit.options.gap
+    if len(recalls) > 1 and exceeds(
+        max(f.measures["recall"] for f in recalls)
+        - min(f.measures["recall"] for f in recalls),
+        audit.options.gap,
+        legacy=audit.schema_version < 13,
     ):
         items.append(
             (

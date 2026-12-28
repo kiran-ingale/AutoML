@@ -1,7 +1,9 @@
 """Offline global perturbation checks. No refitting and no causal interpretation."""
 
 import numpy as np
-from scipy.stats import spearmanr
+import pandas as pd
+
+from .stability import compare_ranks
 
 
 def ranking(outputs):
@@ -21,20 +23,28 @@ def ranking(outputs):
 def agreement(left, right, k=5):
     if not left or set(left) != set(right):
         raise ValueError("Rankings must contain the same features")
-    k = min(k, len(left))
+    if k < 1:
+        raise ValueError("Choose a positive ranking cutoff")
+    k = min(k, len(left) - 1)
     a, b = [np.array([table[c] for c in left]) for table in (left, right)]
-    rho = float(spearmanr(a, b).statistic) if np.ptp(a) and np.ptp(b) else None
+    if not np.isfinite([a, b]).all() or (a < 0).any() or (b < 0).any():
+        raise ValueError("Expected finite, nonnegative importance")
+    if not k or not np.ptp(a) or not np.ptp(b):
+        return {"spearman": None, "overlap": None, "k": k}
+    rho, overlap, _ = compare_ranks(a, b[None, :], k)
+    return {"spearman": round(float(rho[0]), 15), "overlap": float(overlap[0]), "k": k}
 
-    def leading(table):
-        return set(sorted(table, key=lambda c: (-table[c], c))[:k])
 
-    return {"spearman": rho, "overlap": len(leading(left) & leading(right)) / k, "k": k}
-
-
-def perturb(model, x, y, importance, classification, *, repeats=5, seed=814):
+def perturb(
+    model, x, y, importance, classification, *, repeats=5, seed=814, blocks=None
+):
     """Jointly shuffle equally sized sets. Pair permutations across all arms."""
     if (
         not x.index.equals(y.index)
+        or not x.index.is_unique
+        or not x.columns.is_unique
+        or y.isna().any()
+        or not np.isfinite(list(importance.values())).all()
         or len(x) < 2
         or repeats < 1
         or set(x) != set(importance)
@@ -45,20 +55,53 @@ def perturb(model, x, y, importance, classification, *, repeats=5, seed=814):
     k = min(3, len(columns) // 2)
     if k < 1:
         raise ValueError("At least two features required")
-    actual = y.to_numpy()
+    actual = y.to_numpy() if classification else y.to_numpy(dtype=float)
+    groups = None
+    if blocks is not None:
+        if (
+            not isinstance(blocks, pd.Series)
+            or not x.index.equals(blocks.index)
+            or blocks.isna().any()
+        ):
+            raise ValueError("Supply one aligned, nonmissing block per row")
+        groups = list(
+            blocks.groupby(blocks, observed=True, sort=False).indices.values()
+        )
+        if any(len(g) < 2 for g in groups):
+            raise ValueError("Each permutation block needs at least two rows")
 
     def predict(frame):
         if classification:
-            probs = np.asarray(model.predict_proba(frame))
-            chosen = np.asarray(model.classes_)[probs.argmax(axis=1)]
+            probs = np.asarray(model.predict_proba(frame), dtype=float)
+            if (
+                probs.shape != (len(frame), len(model.classes_))
+                or not np.isfinite(probs).all()
+                or (probs < 0).any()
+                or (probs > 1).any()
+                or not np.allclose(probs.sum(axis=1), 1, rtol=1e-5, atol=1e-6)
+            ):
+                raise ValueError("Invalid probabilities for sensitivity comparison")
+            chosen = np.asarray(model.predict(frame)).reshape(-1)
+            if (
+                chosen.shape != actual.shape
+                or not np.isin(chosen, model.classes_).all()
+            ):
+                raise ValueError("Invalid predicted classes")
             return probs, float((chosen != actual).mean())
-        pred = np.asarray(model.predict(frame)).reshape(-1)
+        pred = np.asarray(model.predict(frame), dtype=float).reshape(-1)
+        if pred.shape != actual.shape or not np.isfinite(pred).all():
+            raise ValueError("Invalid regression predictions")
         return pred, float(np.mean(np.abs(actual - pred)))
 
     base, loss = predict(x)
     arms = {key: [] for key in ("top", "bottom", "random")}
     for _ in range(repeats):
-        order = rng.permutation(len(x))
+        if groups is None:
+            order = rng.permutation(len(x))
+        else:
+            order = np.arange(len(x))
+            for group in groups:
+                order[group] = rng.permutation(group)
         sets = {
             "top": columns[:k],
             "bottom": columns[-k:],
@@ -67,7 +110,7 @@ def perturb(model, x, y, importance, classification, *, repeats=5, seed=814):
         for key, names in sets.items():
             changed = x.copy()
             for c in names:
-                changed[c] = x[c].to_numpy()[order]
+                changed[c] = x[c].array.take(order)
             values, error = predict(changed)
             delta = np.abs(values - base)
             shift = delta.sum(axis=1).mean() / 2 if classification else delta.mean()
@@ -76,6 +119,8 @@ def perturb(model, x, y, importance, classification, *, repeats=5, seed=814):
             )
     return {
         "rows": len(x),
+        "permutation": "within_blocks" if groups is not None else "unrestricted",
+        "block_count": len(groups) if groups is not None else 0,
         "seed": seed,
         "loss": loss,
         "trials": arms,

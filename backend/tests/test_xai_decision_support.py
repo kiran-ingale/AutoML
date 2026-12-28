@@ -51,7 +51,10 @@ def test_levels_and_predictor_outputs(case, level, preference):
     if classes:
         prob = m.predict_proba(frame)[0, list(m.classes_).index(prediction)]
         expected = f"probability of {float(prob):.2%}"
-        assert a.predicted_labels[0] == str(prediction)
+        if preference == "exclude":
+            assert not a.predicted_labels
+        else:
+            assert a.predicted_labels[0] == str(prediction)
     else:
         expected = f"was {prediction:.5g} target units"
     for name in ["audit.md", "audit.html", "audit-print.html"]:

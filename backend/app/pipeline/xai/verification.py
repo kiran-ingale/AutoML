@@ -8,7 +8,50 @@ from pathlib import Path
 from .decision_support import assess
 from .provenance import preprocessing_fingerprint
 from .report import render_reports
-from .report_contracts import ReportContext, score_rows
+from .report_contracts import ReportContext, csv_label, score_rows
+
+
+def reproduce_explanations(
+    folder, prepared, *, model, model_artifact, trusted_reference
+):
+    """Strictly replay saved numerical evidence using the owner's trusted model."""
+    from .contracts import Audit
+    from .runner import _calculate
+
+    folder = Path(folder)
+    if trusted_reference is None or not all(trusted_reference.model_dump().values()):
+        raise ValueError("Replay requires a complete trusted reference")
+    checks = verify_bundle(folder, trusted_reference=trusted_reference)
+    saved = Audit.model_validate_json((folder / "explanation.json").read_bytes())
+    context = ReportContext.model_validate_json(
+        (folder / "report-context.json").read_bytes()
+    )
+    replay, _, _ = _calculate(
+        folder.parent.parent / "evaluation.json",
+        prepared,
+        model,
+        saved.options.model_copy(update={"verification_mode": "verified"}),
+        context.profile,
+        context.route,
+        model_artifact,
+        trusted_reference,
+    )
+    if replay.status != "completed":
+        raise ValueError(f"Replay did not complete. {replay.reason}")
+    for key in (
+        "training_reference_indices",
+        "explained_indices",
+        "sampling",
+        "predicted_labels",
+        "feature_map",
+        "tree_spec",
+        "class_labels",
+        "outputs",
+        "stability",
+    ):
+        if getattr(replay, key) != getattr(saved, key):
+            raise ValueError(f"Replayed {key} differs from saved evidence")
+    return {**checks, "explanations_reproduced": True}
 
 
 class ImageReferences(HTMLParser):
@@ -57,6 +100,22 @@ def verify_bundle(folder, *, trusted_reference=None):
         if hashlib.sha256(file.read_bytes()).hexdigest() != expected:
             raise ValueError(f"Artifact checksum mismatch: {name}")
     audit = Audit.model_validate_json((folder / "explanation.json").read_bytes())
+    if audit.schema_version >= 12:
+        allowed = required | {
+            "report-context.json",
+            "audit-print.html",
+            "feature_importance.csv",
+        }
+        for name in manifest.keys() - allowed:
+            if not re.fullmatch(
+                r"plots/((importance|dependence|beeswarm)_\d+|waterfall_\d+_\d+|group_performance|class_distribution)\.png",
+                name,
+            ):
+                raise ValueError("Unexpected file in audit bundle")
+            if audit.options.individual_examples != "include" and name.startswith(
+                ("plots/waterfall_", "plots/dependence_", "plots/beeswarm_")
+            ):
+                raise ValueError("Individual charts conflict with report preference")
     images = ImageReferences()
     images.feed((folder / "audit.html").read_text(encoding="utf-8"))
     markdown = (folder / "audit.md").read_text(encoding="utf-8")
@@ -136,9 +195,9 @@ def verify_rendering(folder, manifest, audit, ev):
     if context.scores != score_rows(ev.result):
         raise ValueError("Model scores differ from the original evaluation")
     if audit.schema_version >= 6:
-        if context.renderer_version != 2 or context.decision != assess(
-            audit, ev.result, context.route
-        ):
+        if context.renderer_version != (
+            3 if audit.schema_version >= 12 else 2
+        ) or context.decision != assess(audit, ev.result, context.route):
             raise ValueError("Decision guidance differs from the audit evidence")
     elif context.renderer_version != 1 or context.decision is not None:
         raise ValueError("Unexpected guidance on legacy report")
@@ -171,7 +230,13 @@ def verify_rendering(folder, manifest, audit, ev):
             for feature, value in sorted(
                 out.importance.items(), key=lambda pair: -pair[1]
             ):
-                expected.append([out.label, feature, str(value)])
+                expected.append(
+                    [
+                        csv_label(out.label, audit.schema_version),
+                        csv_label(feature, audit.schema_version),
+                        str(value),
+                    ]
+                )
         if saved != expected:
             raise ValueError("Importance CSV differs from explanation")
     for name, expected_text in render_reports(audit, ev, context).items():

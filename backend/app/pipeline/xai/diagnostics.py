@@ -8,6 +8,7 @@ from .fairness import (
     adjust_findings,
     class_rates,
     eligible_groups,
+    exceeds,
     group_name,
     mae_difference,
     rate_difference,
@@ -19,6 +20,7 @@ from .leakage import (
     check_partitions,
     check_proxies,
 )
+from .performance import AnalysisTimeout
 
 
 def class_checks(add, prepared, pred, labels):
@@ -96,15 +98,28 @@ def duplicate_checks(add, a, prepared, reference):
         )
 
 
-def leakage_checks(add, a, prepared, pred, labels):
+def leakage_checks(add, a, prepared, pred, labels, timer=None):
     train, test = prepared.X_train_raw, prepared.X_validation_raw
     target = prepared.y_train
-    for column in train:
+    numeric_target = pd.api.types.is_numeric_dtype(target)
+    target_text = None
+    target_varies = target.nunique() > 1
+    for i, column in enumerate(train):
+        if timer is not None and i % 32 == 0:
+            timer.check()
         s = train[column]
         distinct = s.nunique()
         if distinct <= 1:
             continue
-        if s.astype(str).equals(target.astype(str)):
+        numeric_pair = numeric_target and pd.api.types.is_numeric_dtype(s)
+        if numeric_pair:
+            # A nullable input with missing values cannot be an exact copy.
+            copied = not s.hasnans and s.eq(target).all()
+        else:
+            if target_text is None:
+                target_text = target.astype(str)
+            copied = s.astype(str).equals(target_text)
+        if copied:
             add(
                 "leakage",
                 f"{column} matches the training target. Check when it becomes available.",
@@ -125,9 +140,8 @@ def leakage_checks(add, a, prepared, pred, labels):
                 continue
         if (
             (not labels or len(labels) == 2)
-            and pd.api.types.is_numeric_dtype(s)
-            and pd.api.types.is_numeric_dtype(target)
-            and target[s.notna()].nunique() > 1
+            and numeric_pair
+            and (target[s.notna()].nunique() > 1 if s.hasnans else target_varies)
         ):
             corr = s.corr(target)
             if abs(corr) >= 0.98:
@@ -215,7 +229,7 @@ def group_checks(add, a, test, y, pred, labels):
                 other[idx] = False
                 other_loss = loss[other].mean()
                 gap = values.mean() - other_loss
-                flag = gap > threshold if kind == "segment" else abs(gap) > threshold
+                flag = exceeds(gap if kind == "segment" else abs(gap), threshold)
                 stats = {
                     "group_loss": values.mean(),
                     "overall_loss": overall,
@@ -265,13 +279,17 @@ def group_checks(add, a, test, y, pred, labels):
         )
 
 
-def diagnose(a, prepared, reference, pred, labels):
+def diagnose(a, prepared, reference, pred, labels, *, timer=None):
     def add(kind, detail, n, **values):
         a.findings.append(Finding(kind=kind, detail=detail, rows=n, measures=values))
 
     def run(name, fn, *args):
+        if timer is not None:
+            timer.check()
         try:
             return fn(add, *args)
+        except AnalysisTimeout:
+            raise
         except Exception as exc:  # noqa: BLE001 - preserve other independent checks
             a.limitations.append(
                 f"Diagnostics incomplete for {name} ({type(exc).__name__})."
@@ -289,7 +307,7 @@ def diagnose(a, prepared, reference, pred, labels):
     if labels:
         run("class performance", class_checks, prepared, pred, labels)
     run("duplicate screening", duplicate_checks, a, prepared, reference)
-    run("leakage", leakage_checks, a, prepared, pred, labels)
+    run("leakage", leakage_checks, a, prepared, pred, labels, timer)
     run("partition overlap", check_partitions, a, prepared)
     if labels:
         run("class proxies", check_proxies, a, prepared)
@@ -307,6 +325,32 @@ def diagnose(a, prepared, reference, pred, labels):
         pred,
         labels,
     )
+    entity = a.options.entity_column
+    if (
+        entity
+        and entity in prepared.X_validation_raw
+        and prepared.X_validation_raw[entity].dropna().duplicated().any()
+    ):
+        a.limitations.append(
+            "Repeated test entities. Rates describe rows. Independent-row intervals and significance tests were withheld."
+        )
+        for finding in a.findings:
+            if finding.kind in {"imbalance", "fairness", "segment"}:
+                for key in (
+                    "p_value",
+                    "gap_low",
+                    "gap_high",
+                    "recall_low",
+                    "recall_high",
+                    "error_low",
+                    "error_high",
+                    "rate_low",
+                    "rate_high",
+                    "mae_standard_error",
+                ):
+                    finding.measures.pop(key, None)
+                finding.measures["dependent_rows"] = 1
+        return
     run("multiple comparisons", lambda _: adjust_findings(a.findings))
     if a.options.segments or a.options.protected:
         a.limitations.append(

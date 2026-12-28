@@ -56,6 +56,34 @@ REVIEW_STYLE = """
 """
 
 
+RELEASE_STYLE = """
+*{box-sizing:border-box}
+body{font-family:"Segoe UI",system-ui,sans-serif;color:#18354b}
+h1{border-top:5px solid #096960;padding-top:.4em;letter-spacing:-.025em}
+h2{color:#105550;line-height:1.24}
+.assessment{color:#07564f;background:#e7f6f1;font-weight:650}
+pre{overflow-wrap:anywhere;word-break:break-word}
+.toolbar a{color:#07564f;font-weight:650}
+@media screen and (max-width:600px){
+ body{margin:0 auto;padding:0 14px;font-size:15px}
+ h1{font-size:1.7em}h2{font-size:1.25em}
+ .toolbar{margin-top:12px;padding:.8em}
+}
+@media print{
+ body{font-size:10pt;line-height:1.32}
+ h1{margin:0 0 .45em;font-size:1.85em}
+ h2{font-size:1.26em;margin:.8em 0 .35em;padding-top:.55em}
+ p{margin:.5em 0;orphans:3;widows:3}
+ pre{font-size:8.7pt;line-height:1.19;orphans:6;widows:6}
+ figure{margin:1em 0}figure img{max-height:95mm}
+ .warning{margin:.65em 0;padding:.55em .9em}
+ .warning ul{margin:.35em 0}
+ meter{break-before:avoid}
+ details{break-before:page}
+}
+"""
+
+
 def persist(
     parent, a, ev, summary, profile, route, features=None, target=None, plots=False
 ):
@@ -94,7 +122,11 @@ def persist(
             a.performance.seconds["charts"] = perf_counter() - started
         write("explanation.json", a.model_dump_json(indent=2))
         context = ReportContext(
-            renderer_version=2 if a.schema_version >= 6 else 1,
+            renderer_version=3
+            if a.schema_version >= 12
+            else 2
+            if a.schema_version >= 6
+            else 1,
             decision=assess(a, ev.result, route) if a.schema_version >= 6 else None,
             summary=summary,
             profile=profile,
@@ -121,6 +153,32 @@ def persist(
         )
         folder.rename(dest)
     return dest
+
+
+def leading_summary(importance, *, brief=False, targeted=False):
+    ordered = sorted(importance.items(), key=lambda item: -item[1])
+    maximum = ordered[0][1]
+    if maximum == 0:
+        return "No feature had a measurable contribution on these rows."
+    if len(ordered) > 1 and maximum == ordered[-1][1]:
+        return "All factors have the same average influence. No factor ranks above another."
+    positive = [(name, value) for name, value in ordered if value > maximum * 1e-12]
+    names = [name for name, _ in positive[:3]]
+    suffix = ""
+    if len(positive) > 3 and positive[2][1] == positive[3][1]:
+        suffix = " Other factors tied for the last place shown."
+    if len(names) == 1:
+        return f"The only factor with a measurable average contribution on these rows was {names[0]}."
+    prefix = (
+        "Largest average contributions by magnitude — "
+        if brief
+        else (
+            "For these selected cases, the most influential factors were "
+            if targeted
+            else "The most influential factors were "
+        )
+    )
+    return prefix + ", ".join(names) + "." + suffix
 
 
 def render_reports(a, ev, context):
@@ -335,7 +393,9 @@ def render_reports(a, ev, context):
                 f"Based on {len(a.explained_indices)} {scope} out of {r.split.test_rows} test rows for {label}."
             )
             names = sorted(output.importance, key=output.importance.get, reverse=True)
-            if len(set(output.importance.values())) == 1 and len(names) > 1:
+            if a.schema_version >= 13:
+                line(leading_summary(output.importance, brief=True))
+            elif len(set(output.importance.values())) == 1 and len(names) > 1:
                 line("All factors have the same average influence.")
             else:
                 line(
@@ -415,9 +475,19 @@ def render_reports(a, ev, context):
         )
     else:
         line("You chose to include individual prediction examples.")
-    line(
-        "This preference controls human-readable reports and waterfall charts. Machine-readable explanation.json retains the examples requested by the local option. Set local=0 as well if these should not be saved."
-    )
+    if a.schema_version >= 12:
+        if a.options.local and a.outputs:
+            line(
+                "The private explanation.json retains individual contributions. Choose exclude or local=0 before generating an audit to prevent this."
+            )
+        else:
+            line(
+                "No individual contributions were saved. Keep the audit folder private because it can contain row IDs, group names and supplied context."
+            )
+    else:
+        line(
+            "This preference controls human-readable reports and waterfall charts. Machine-readable explanation.json retains the examples requested by the local option. Set local=0 as well if these should not be saved."
+        )
 
     for index, output in enumerate(a.outputs):
         label = (
@@ -432,7 +502,9 @@ def render_reports(a, ev, context):
             ranking = a.stability.rankings[index]
             for text in ranking_summary(ranking, a.stability.repeats):
                 line(text)
-        if (
+        if a.schema_version >= 13:
+            line(leading_summary(output.importance, targeted=targeted))
+        elif (
             a.schema_version >= 5
             and len(ordered) > 1
             and ordered[0][1] == ordered[-1][1]
@@ -549,6 +621,9 @@ def render_reports(a, ev, context):
             "predicted_labels",
         },
     )
+    if a.schema_version < 12:
+        for key in ("max_source_cells", "max_csv_bytes"):
+            evidence["options"].pop(key)
     if a.schema_version < 10:
         for key in ("intersections", "fairness_rate_gap", "fairness_mae_gap"):
             evidence["options"].pop(key)
@@ -606,7 +681,8 @@ def finish_reports(md, html, context, brief=False):
     header = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Model audit</title><style>'
         + STYLE
-        + (REVIEW_STYLE if context.renderer_version == 2 else "")
+        + (REVIEW_STYLE if context.renderer_version >= 2 else "")
+        + (RELEASE_STYLE if context.renderer_version >= 3 else "")
         + "</style></head><body>"
     )
     if brief:

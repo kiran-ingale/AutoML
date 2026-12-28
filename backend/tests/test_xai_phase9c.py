@@ -17,7 +17,7 @@ from backend.app.pipeline.xai.capabilities import Unsupported
 from backend.app.pipeline.xai.contracts import Audit, EnsembleSpec, Options
 from backend.app.pipeline.xai.runner import capture_reference, run_audit
 from backend.app.pipeline.xai.trees import _native
-from backend.app.pipeline.xai.verification import verify_bundle
+from backend.app.pipeline.xai.verification import reproduce_explanations, verify_bundle
 from backend.tests.test_xai import dataset, read, save
 
 
@@ -61,6 +61,9 @@ def test_bag_reconstructs_every_feature_and_rejects_tampering(tmp_path):
     a = read(folder)
     assert a.status == "completed", a.reason
     assert verify_bundle(folder, trusted_reference=ref)["reports_reproduced"]
+    assert reproduce_explanations(
+        folder, p, model=model, model_artifact=artifact, trusted_reference=ref
+    )["explanations_reproduced"]
     assert path.read_bytes() == original
     assert isinstance(a.tree_spec, EnsembleSpec)
     assert [c.weight for c in a.tree_spec.members] == [0.5, 0.5]

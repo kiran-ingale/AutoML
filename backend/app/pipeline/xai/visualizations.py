@@ -8,6 +8,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from .report_contracts import csv_label
+
 
 def render(folder, audit, features=None, target=None):
     folder.mkdir(exist_ok=True)
@@ -33,7 +35,14 @@ def render(folder, audit, features=None, target=None):
         writer.writerow(["output", "feature", column])
         for k, output in enumerate(audit.outputs):
             ordered = sorted(output.importance, key=output.importance.get, reverse=True)
-            writer.writerows((output.label, c, output.importance[c]) for c in ordered)
+            writer.writerows(
+                (
+                    csv_label(output.label, audit.schema_version),
+                    csv_label(c, audit.schema_version),
+                    output.importance[c],
+                )
+                for c in ordered
+            )
             if k >= audit.options.plot_outputs:
                 continue
             top = ordered[:12][::-1]
@@ -44,6 +53,8 @@ def render(folder, audit, features=None, target=None):
                 title=f"Output {output.label} — {audit.scale}",
             )
             save(fig, f"importance_{k}.png")
+            if audit.options.individual_examples != "include":
+                continue
             rows = output.examples
             if not rows:
                 continue
@@ -71,8 +82,17 @@ def render(folder, audit, features=None, target=None):
                 else []
             )
             for i, row in enumerate(displayed):
-                names = list(row.contributions)
-                contributions = np.array(list(row.contributions.values()))
+                names = sorted(
+                    row.contributions,
+                    key=lambda c: abs(row.contributions[c]),
+                    reverse=True,
+                )
+                amounts = [row.contributions[c] for c in names]
+                if len(names) > 16:
+                    rest = len(names) - 15
+                    names = names[:15] + [f"Remaining {rest} inputs (net)"]
+                    amounts = amounts[:15] + [sum(amounts[15:])]
+                contributions = np.array(amounts)
                 start = row.baseline + np.r_[0, contributions.cumsum()[:-1]]
                 fig, ax = plt.subplots(figsize=(10, max(4, len(names) * 0.23)))
                 ax.barh(

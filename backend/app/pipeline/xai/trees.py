@@ -165,7 +165,11 @@ def _native(tree, booster, frame, spec, labels, predictions):
     if package == "xgboost":
         import xgboost as xgb
 
-        data = xgb.DMatrix(frame, enable_categorical=True)
+        # A different missing marker can change the path of a feature even
+        # when another split masks the change in the final prediction.
+        data = xgb.DMatrix(
+            frame, enable_categorical=True, missing=getattr(tree, "missing", np.nan)
+        )
         end = getattr(booster, "best_iteration", None)
         kw = {"iteration_range": (0, end + 1)} if end is not None else {}
         raw = booster.predict(data, output_margin=True, **kw)

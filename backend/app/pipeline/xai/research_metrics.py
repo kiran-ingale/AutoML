@@ -126,6 +126,11 @@ def aggregate(rows):
     ):
         raise ValueError("Inconsistent comparisons")
     pairwise = [agreement(a["ranking"], b["ranking"]) for a, b in combinations(rows, 2)]
+    comparisons = pairwise + [
+        r["sensitivity"][size] for r in rows for size in ("64", "128")
+    ]
+    if any(c["k"] != 5 or c["overlap"] is None for c in comparisons):
+        raise ValueError("Top-five comparison unavailable for tied or short rankings")
     scores = [r["metrics"][r["primary"]] for r in rows]
     shifts = [r["faithfulness"]["mean_shift"] for r in rows]
     values = [p["spearman"] for p in pairwise if p["spearman"] is not None]

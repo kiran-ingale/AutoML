@@ -220,6 +220,8 @@ def capture_reference(
 
 
 def _new_audit(ev, source, opts):
+    if opts.individual_examples == "exclude":
+        opts = opts.model_copy(update={"local": 0})
     r = ev.result
     tfm = ev.engine in {"tabpfn", "tabicl"}
     method = (
@@ -259,10 +261,40 @@ def run_audit(
 ) -> Path:
     """Use the exact run's prepared data and trusted fitted predictor. Return a fresh report directory."""
     path = Path(evaluation_path)
+    a, ev, summary = _calculate(
+        path, prepared, model, options, profile, route, model_artifact, source_reference
+    )
+    return persist(
+        path.parent,
+        a,
+        ev,
+        summary,
+        profile,
+        route,
+        features=prepared.X_validation_raw if summary else None,
+        target=prepared.y_train
+        if summary and ev.result.class_labels is not None
+        else None,
+        plots=plots,
+    )
+
+
+def _calculate(
+    evaluation_path,
+    prepared,
+    model,
+    options,
+    profile,
+    route,
+    model_artifact,
+    source_reference,
+):
+    path = Path(evaluation_path)
     source = path.read_bytes()
     ev = EvaluationArtifact.model_validate_json(source)
     opts = options or Options()
     a = _new_audit(ev, source, opts)
+    opts = a.options
     a.performance = Performance(sample_limit=opts.sample)
     timer = Timer(a.performance, opts.max_analysis_seconds)
     r, method = ev.result, a.method
@@ -323,7 +355,7 @@ def run_audit(
         timer.check()
         try:
             with timer.stage("diagnostics"):
-                diagnose(a, prepared, reference, pred, r.class_labels)
+                diagnose(a, prepared, reference, pred, r.class_labels, timer=timer)
         except AnalysisTimeout:
             raise
         except Exception as exc:  # noqa: BLE001 - isolate optional diagnostics and predictor failures
@@ -411,14 +443,4 @@ def run_audit(
         a.sampling = None
         a.stability = None
         a.predicted_labels = []
-    return persist(
-        path.parent,
-        a,
-        ev,
-        summary,
-        profile,
-        route,
-        features=prepared.X_validation_raw if summary else None,
-        target=prepared.y_train if summary and r.class_labels is not None else None,
-        plots=plots,
-    )
+    return a, ev, summary

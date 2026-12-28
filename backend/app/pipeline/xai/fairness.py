@@ -7,6 +7,13 @@ import pandas as pd
 from scipy.stats import fisher_exact, t
 
 
+def exceeds(value, threshold, *, legacy=False):
+    """Use a strict boundary, allowing rounding in differences of two means."""
+    return value > threshold and (
+        legacy or not math.isclose(value, threshold, rel_tol=1e-12)
+    )
+
+
 def wilson(successes, n):
     """Two-sided 95% Wilson interval for one proportion, including 0 and 1."""
     z = 1.959963984540054

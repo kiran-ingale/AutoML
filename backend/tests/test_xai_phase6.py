@@ -154,7 +154,7 @@ def test_full_report_and_evaluation_survive_optional_failure(tmp_path, monkeypat
     original = path.read_bytes()
 
     def broken(*args):
-        raise RuntimeError("private")
+        raise RuntimeError("SENSITIVE_PROXY_ERROR_871")
 
     monkeypatch.setattr("backend.app.pipeline.xai.diagnostics.check_proxies", broken)
     folder = run_audit(
@@ -167,4 +167,4 @@ def test_full_report_and_evaluation_survive_optional_failure(tmp_path, monkeypat
         body = (folder / name).read_text(encoding="utf-8")
         assert "Adjusted p-value" in body and "selection rate" in body
         assert "Diagnostics incomplete for class proxies" in body
-        assert "RuntimeError" in body and "private" not in body
+        assert "RuntimeError" in body and "SENSITIVE_PROXY_ERROR_871" not in body

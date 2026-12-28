@@ -1,6 +1,7 @@
 """Check tabular inputs without fitting, renaming, dropping or filling features."""
 
 import csv
+import os
 
 import numpy as np
 import pandas as pd
@@ -26,6 +27,8 @@ def check_limits(opts, result, rows, width):
         raise Unsupported("Final-test row limit exceeded. Check max_evaluation_rows.")
     if width > opts.max_features:
         raise Unsupported("Feature limit exceeded. Check max_features.")
+    if rows * (width + 1) > opts.max_source_cells:
+        raise Unsupported("Table exceeds max_source_cells including the target.")
     # Includes the native bias column. Binary estimates are conservative.
     limit = sample_limit(opts, width, result.class_labels, result.split.test_rows)
     values = min(limit, result.split.test_rows) * (width + 1) * max(1, outputs)
@@ -51,6 +54,10 @@ def check_names(columns):
 def read_csv_checked(path, result, opts):
     """Check raw headers before pandas can silently rename columns or infer an index."""
     with open(path, encoding="utf-8-sig", newline="") as stream:
+        if os.fstat(stream.fileno()).st_size > opts.max_csv_bytes:
+            raise Unsupported(
+                "CSV exceeds max_csv_bytes. Review the input size before loading."
+            )
         reader = csv.reader(stream, strict=True)
         header = next(reader, [])
         check_names(header)
@@ -69,6 +76,10 @@ def read_csv_checked(path, result, opts):
             if not record:
                 continue
             rows += 1
+            if rows * len(header) > opts.max_source_cells:
+                raise Unsupported(
+                    "CSV exceeds max_source_cells before target filtering."
+                )
             if rows > opts.max_source_rows:
                 raise Unsupported(
                     "CSV exceeds max_source_rows before target filtering."

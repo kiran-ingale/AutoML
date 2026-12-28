@@ -42,7 +42,11 @@ def check_series(rows):
                 raise ValueError("Invalid performance score")
         for size in ("64", "128"):
             sample = row["sensitivity"][size]
-            if sample["k"] != 5 or not 0 <= sample["overlap"] <= 1:
+            if (
+                sample["k"] != 5
+                or sample["overlap"] is None
+                or not 0 <= sample["overlap"] <= 1
+            ):
                 raise ValueError("Invalid resampling result")
 
 

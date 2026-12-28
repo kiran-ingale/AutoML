@@ -20,13 +20,15 @@ from .runner import run_audit
 from .verification import verify_bundle
 
 
-def benchmark(folder, rows, width, batch):
+def benchmark(folder, rows, width, batch, *, stress=False):
     import psutil
     from xgboost import XGBClassifier
 
     rng = np.random.default_rng(42)
     frame = pd.DataFrame(
-        rng.normal(size=(rows, width)).astype("float32"),
+        rng.standard_normal(size=(rows, width), dtype=np.float32)
+        if stress
+        else rng.normal(size=(rows, width)).astype("float32"),
         columns=[f"x{i}" for i in range(width)],
     )
     frame["target"] = (frame.x0 + frame.x1 > 1.8).astype(int)
@@ -49,8 +51,14 @@ def benchmark(folder, rows, width, batch):
     )
     path = folder / "evaluation.json"
     path.write_text(ev.model_dump_json(), encoding="utf-8")
+    original = path.read_bytes()
     options = Options(
-        sample=2000, local=2, **({"batch_size": batch} if batch is not None else {})
+        sample=2000,
+        local=0 if stress else 2,
+        individual_examples="exclude" if stress else "ask",
+        adaptive_sample=stress,
+        report_level="standard" if stress else "detailed",
+        batch_size=batch if batch is not None else 256,
     )
     proc = psutil.Process()
     base = proc.memory_info().rss
@@ -72,10 +80,16 @@ def benchmark(folder, rows, width, batch):
         stop.set()
         worker.join()
     audit = Audit.model_validate_json((bundle / "explanation.json").read_bytes())
-    if audit.status != "completed" or not verify_bundle(bundle)["reports_reproduced"]:
+    if (
+        path.read_bytes() != original
+        or audit.status != "completed"
+        or not verify_bundle(bundle)["reports_reproduced"]
+    ):
         raise RuntimeError(audit.reason or "Report verification failed")
     return {
         "rows": rows,
+        "versions": audit.versions,
+        "stability": audit.stability.status,
         "width": width,
         "sample": len(audit.explained_indices),
         "batch": audit.performance.batch_rows,
@@ -97,6 +111,23 @@ if __name__ == "__main__":
     parser.add_argument("--rows", type=int, default=10000)
     parser.add_argument("--width", type=int, default=450)
     parser.add_argument("--batch", type=int)
+    parser.add_argument("--stress", action="store_true")
     args = parser.parse_args()
+    if (
+        args.rows < 2
+        or args.width < 2
+        or args.rows > 500_000
+        or args.width > 2000
+        or args.rows * (args.width + 1) > 10_000_000
+    ):
+        parser.error(
+            "Choose 2–500000 rows, 2–2000 features and at most ten million cells including the target."
+        )
     with tempfile.TemporaryDirectory() as tmp:
-        print(json.dumps(benchmark(Path(tmp), args.rows, args.width, args.batch)))
+        print(
+            json.dumps(
+                benchmark(
+                    Path(tmp), args.rows, args.width, args.batch, stress=args.stress
+                )
+            )
+        )

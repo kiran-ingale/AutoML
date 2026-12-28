@@ -2,3 +2,6 @@
 # Explicit dependencies for static XAI charts and image validation.
 matplotlib>=3.8
 pillow>=10
+# Offline memory measurements and the pinned UCI Concrete spreadsheet.
+psutil>=5.9
+xlrd>=2.0.1

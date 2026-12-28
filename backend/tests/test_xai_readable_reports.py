@@ -35,7 +35,11 @@ def test_example_preference_applies_to_screen_print_and_markdown(fitted, prefere
         options=Options(individual_examples=preference, local=3),
     )
     audit = read(folder)
-    assert len(audit.outputs[0].examples) == 3
+    assert len(audit.outputs[0].examples) == (0 if preference == "exclude" else 3)
+    for kind in ["beeswarm", "dependence"]:
+        assert bool(list((folder / "plots").glob(f"{kind}_*.png"))) == (
+            preference == "include"
+        )
     for name in ["audit.html", "audit-print.html", "audit.md"]:
         body = (folder / name).read_text(encoding="utf-8")
         assert "Your results in simple English" in body

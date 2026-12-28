@@ -35,6 +35,16 @@ def learner_evidence(tree, library):
         payload = native.save_raw(raw_format="ubj")
         params = tree.get_params() if hasattr(tree, "get_params") else {}
         params["boosting_rounds"] = native.num_boosted_rounds()
+        # The booster alone does not record the sklearn input missing marker.
+        # Keep default-NaN fingerprints compatible with existing references.
+        marker = getattr(tree, "missing", None)
+        if marker is not None and not np.isnan(marker):
+            if not np.isfinite(marker):
+                raise EvidenceError("Unsupported nonfinite XGBoost missing marker.")
+            params["missing"] = float(marker)
+            payload = bytes(payload) + b"\0missing=" + float(marker).hex().encode()
+        else:
+            params.pop("missing", None)
     elif library == "lightgbm":
         native = getattr(tree, "booster_", tree)
         payload = native.model_to_string(num_iteration=-1).encode()
@@ -55,6 +65,7 @@ def learner_evidence(tree, library):
         raise EvidenceError("No learner fingerprint available for this model.")
     keys = (
         "boosting_rounds",
+        "missing",
         "learning_rate",
         "depth",
         "max_depth",

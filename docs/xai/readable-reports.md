@@ -28,7 +28,7 @@ This shows up to three saved examples per output and up to three corresponding w
 
 This omits row-specific explanations and waterfall charts from HTML, Markdown and printable outputs. Global charts and aggregate diagnostics remain.
 
-These settings control human-readable presentation, not all data persistence. explanation.json retains the local contributions requested with local. Use Options(local=0, individual_examples="exclude") if those contributions must not be stored. Provenance can still contain analyzed row indices. Follow the same access controls as the original data.
+With schema 12, exclude also sets the effective local count to zero. Both ask and exclude skip all individual charts. Ask can retain local contributions in JSON. Older bundles may retain these contributions and charts even when examples were hidden. Provenance can still contain row indices. See [sharing guidance](phase-9e.md).
 
 The application owner should ask the user for this preference before generating the report and pass the result through Options. No upload form or backend endpoint was added. Reports cannot modify themselves to include examples that were omitted; regeneration is needed.
 
@@ -36,4 +36,4 @@ The application owner should ask the user for this preference before generating 
 
 Manifest hashes include the printable file. verify_bundle checks its values, identity and image references when it is present, while preserving compatibility with older bundles without a printable file. Tests cover all preference modes, escaping, red warning styles, suggested actions and matching recorded metrics.
 
-Printable CSS and image references are tested. Actual browser print preview and physical printing require checking in the supported user browser. Earlier browser automation could not open local file URLs. These checks must not be described as completed.
+See [validation results](final-validation.md) for headless Chrome screenshots and PDF checks. Check the actual printer and page settings before distribution.

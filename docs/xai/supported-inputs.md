@@ -30,7 +30,9 @@ See [Phase 3](phase-3.md) for automatic and focused sampling. CSV checks count t
 
 Options rejects background/sample values above 2000 and stored local examples above 500. Default limits are 100000 final-test rows, 1000000 total raw rows, 2000 features, 20 class outputs and 2000000 contribution values. Budgets are checked on raw and transformed feature sizes before TreeSHAP. Counts are conservative for binary classifiers.
 
-Reports display three local examples per output by default, with up to 20 configurable. Saved JSON retains the requested examples. Plots cover the first three outputs by default and group charts show the first 30 supported findings. CSV includes importance for all outputs. Plot titles and limitations identify truncation.
+Default source limits also include 50 million cells counting the target and 512 MiB for CSV files. See [stress results](phase-9d.md).
+
+With individual examples enabled, reports display up to three per output by default, with up to 20 configurable. See [storage preferences](phase-9e.md). Plots cover the first three outputs by default and group charts show the first 30 supported findings. CSV includes importance for all outputs. Plot titles and limitations identify truncation.
 
 These are input and output budgets, not hard process memory or execution-time limits. A large source DataFrame is already in memory before the runner checks it. API workers should have their own memory and timeout limits, controlled by the backend owner.
 

@@ -1,5 +1,9 @@
 # XAI on the xai branch
 
+See [Phase 10A](phase-10a.md) for mathematical checks, rerun guidance for custom XGBoost missing values and model-backed explanation verification.
+
+For current usage see [team handover](team-handover.md), [model and input compatibility](supported-inputs.md), [research summary](research-summary.md) and [final validation](final-validation.md). Earlier walkthroughs describe the versions tested at each phase.
+
 Start with [Phase 1 walkthrough](phase-1.md) for feature ownership, model checks, an example calculation and the focused tests.
 
 Read [Phase 2 walkthrough](phase-2.md) to capture trusted training evidence, choose a verification mode and check the saved reports. Bundles from schema 3 onward include report-context.json and require both HTML reports.
@@ -23,6 +27,8 @@ Read [Phase 9A](phase-9a.md) for late inputs, exact target sums, scan limits and
 See [Phase 9B](phase-9b.md) for combined groups, missing labels, fairness thresholds and regression error direction.
 
 See [Phase 9C](phase-9c.md) for AutoGluon sparse XGBoost inputs, regression bags, weighted models and verification limits.
+
+See [Phase 9D](phase-9d.md) for large-table measurements and [Phase 9E](phase-9e.md) for private reports and limited sharing.
 
 ## Run a first example
 
@@ -80,6 +86,6 @@ Use a trusted checkout containing the XAI files and create a new Python environm
 
 New bundles also contain audit-print.html. The screen report links to it. Read readable-reports.md for warning presentation, user preferences and printing instructions.
 
-Options(individual_examples="ask") is the default. The caller should ask the reader for a preference. Use include to display individual examples or exclude to omit them. This does not redact saved local contributions from explanation.json; use local=0 when those contributions should not be saved.
+Options(individual_examples="ask") hides row examples but can retain contributions in the private JSON. With schema 12, choose exclude before generation to prevent saving individual contributions. Use include only with permission. Keep the entire bundle restricted.
 
 The report uses optional profile["purpose"] and profile["class_names"] descriptions. Without them, it states what information is missing. It does not infer dataset meaning or approve model suitability.
