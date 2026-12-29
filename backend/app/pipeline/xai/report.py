@@ -232,6 +232,16 @@ def render_reports(a, ev, context):
     intro = overview(a, r, summary, profile, route)
     for text in intro[:2] if brief else intro:
         line(text)
+    if a.schema_version >= 17:
+        from .audience import FORMULAS, guide
+
+        for explanation in guide(a, r, profile, brief):
+            line(explanation)
+        if not brief and r.primary_metric in FORMULAS:
+            html.append("<details><summary>How the main score is calculated</summary>")
+            md.append("### How the main score is calculated")
+            line(f"{r.primary_metric} — {FORMULAS[r.primary_metric]}")
+            html.append("</details>")
     if decision and a.implementation:
         line(f"Model {a.model} ({a.implementation}). Explanation status {a.status}.")
     else:
