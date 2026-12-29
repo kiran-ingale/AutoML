@@ -588,6 +588,17 @@ def render_reports(a, ev, context):
         "group": "Group errors and sample counts. Differences are diagnostic findings requiring review.",
     }
     section("Charts explained")
+    views = None
+    if (
+        a.schema_version >= 18
+        and a.options.contribution_explorer
+        and a.outputs
+        and a.options.plot_outputs
+    ):
+        from .explorer import explorer
+
+        views = tuple("<h2>Contribution explorer</h2>" + body for body in explorer(a))
+        line("See the contribution explorer at the end of the HTML report.")
     for image in images:
         # Defensive filter also protects report preferences if a chart renderer is replaced.
         if image.startswith("waterfall") and not include:
@@ -607,7 +618,7 @@ def render_reports(a, ev, context):
 
     if not detailed:
         line(f"Run {a.run_id} / attempt {a.attempt_id}")
-        return finish_reports(md, html, context)
+        return finish_reports(md, html, context, explorer_views=views)
     html.append("<details><summary>Technical details and source evidence</summary>")
     section("Final test evaluation")
     if r.class_labels is not None:
@@ -700,16 +711,17 @@ def render_reports(a, ev, context):
         evidence["sampling"] = a.sampling.model_dump(exclude=hidden)
     block(evidence)
     html.append("</details>")
-    return finish_reports(md, html, context)
+    return finish_reports(md, html, context, explorer_views=views)
 
 
-def finish_reports(md, html, context, brief=False):
+def finish_reports(md, html, context, brief=False, explorer_views=None):
     reports = {}
 
     def write(name, content):
         reports[name] = content
 
     content = "\n".join(html)
+    screen, paper = explorer_views or ("", "")
     header = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Model audit</title><style>'
         + STYLE
@@ -720,7 +732,7 @@ def finish_reports(md, html, context, brief=False):
     if brief:
         header = header.replace("<body>", '<body class="brief">')
     toolbar = '<nav class="toolbar"><a href="audit-print.html">Open printable report</a><p>Use your browser Print command to print or save as PDF. Review warnings before using these results.</p></nav>'
-    write("audit.html", header + toolbar + content + "</body></html>")
+    write("audit.html", header + toolbar + content + screen + "</body></html>")
     print_content = content.replace("<details>", "<details open>")
     print_note = " Technical details are expanded." if "<details>" in content else ""
     write(
@@ -730,6 +742,7 @@ def finish_reports(md, html, context, brief=False):
         + print_note
         + "</p></nav>"
         + print_content
+        + paper
         + "</body></html>",
     )
     write("audit.md", "\n\n".join(md))

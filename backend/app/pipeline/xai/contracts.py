@@ -23,6 +23,7 @@ class Contract(BaseModel):
 
 
 class Options(Contract):
+    contribution_explorer: bool = False
     audience: Literal["beginner", "business", "technical"] = "beginner"
     report_level: Literal["summary", "standard", "detailed"] = "detailed"
     verification_mode: Literal["exploratory", "verified"] = "exploratory"
@@ -475,8 +476,8 @@ class InputCheck(Contract):
 
 class Audit(Contract):
     schema_version: Literal[
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17
-    ] = 17
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+    ] = 18
     input_checks: dict[Literal["availability", "pair_sum"], InputCheck] = Field(
         default_factory=dict
     )
