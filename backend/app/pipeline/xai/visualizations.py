@@ -11,6 +11,85 @@ import numpy as np
 from .report_contracts import csv_label
 
 
+def context_charts(features, audit, save):
+    """Bound plotting work and label scope explicitly."""
+    if features is not None and len(features):
+        import numpy as np
+        import pandas as pd
+
+        frame = features.iloc[:, :100]
+        missing = (
+            frame.isna().mean().sort_values(ascending=False, kind="stable").head(12)
+        )
+        if len(missing):
+            fig, ax = plt.subplots(figsize=(10, 5))
+            values = missing.to_numpy()[:, None]
+            ax.imshow(values, vmin=0, vmax=1, cmap="Blues", aspect="auto")
+            ax.set_yticks(range(len(missing)), [str(k)[:50] for k in missing.index])
+            ax.set_xticks([])
+            for j, v in enumerate(values[:, 0]):
+                ax.text(
+                    0,
+                    j,
+                    f"{v:.2%}",
+                    ha="center",
+                    va="center",
+                    color="white" if v > 0.55 else "black",
+                )
+            ax.set_title(
+                f"Missing test values · {len(features)} rows · {len(missing)} of first {frame.shape[1]} inputs"
+            )
+            save(fig, "missing_test.png")
+        numeric = frame.select_dtypes(include="number").iloc[:, :8]
+        if numeric.shape[1] >= 2:
+            clean = numeric.replace([np.inf, -np.inf], np.nan)
+            valid = clean.notna().astype("int64")
+            counts = valid.T.dot(valid)
+            corr = clean.corr(min_periods=10)
+            fig, ax = plt.subplots(figsize=(11, 8))
+            image = ax.imshow(corr.to_numpy(), vmin=-1, vmax=1, cmap="RdBu_r")
+            for i in range(len(corr)):
+                for j in range(len(corr)):
+                    v = corr.iat[i, j]
+                    score = "—" if pd.isna(v) else f"{v:.2f}"
+                    ax.text(
+                        j,
+                        i,
+                        f"{score}\nn={counts.iat[i, j]}",
+                        ha="center",
+                        va="center",
+                        fontsize=8,
+                        color="white" if abs(v) > 0.65 else "black",
+                    )
+            names = [str(c)[:26] for c in corr.columns]
+            ax.set_xticks(range(len(corr)), names, rotation=40, ha="right")
+            ax.set_yticks(range(len(corr)), names)
+            ax.set_title("Test correlations · first numeric inputs among the first 100")
+            fig.colorbar(image, ax=ax, shrink=0.65)
+            save(fig, "correlation_test.png")
+    if audit.stability and audit.stability.status == "completed":
+        for k, rank in enumerate(
+            audit.stability.rankings[: audit.options.plot_outputs]
+        ):
+            pairs = sorted(
+                rank.features.items(), key=lambda pair: -pair[1].top_k_frequency
+            )[:12]
+            fig, ax = plt.subplots(figsize=(10, 5))
+            ax.barh(
+                range(len(pairs)),
+                [100 * v.top_k_frequency for _, v in pairs],
+                color="#167d9a",
+            )
+            ax.set_yticks(range(len(pairs)), [str(name)[:50] for name, _ in pairs])
+            ax.set(
+                xlim=(0, 100),
+                xlabel="Share of resamples in the leading list (%)",
+                title=f"Top {audit.stability.top_k} membership · {rank.label} · {audit.stability.repeats} resamples",
+            )
+            ax.invert_yaxis()
+            save(fig, f"stability_{k}.png")
+
+
 def render(folder, audit, features=None, target=None):
     folder.mkdir(exist_ok=True)
     images = []
@@ -146,4 +225,16 @@ def render(folder, audit, features=None, target=None):
             title="Group performance (first 30 supported groups)",
         )
         save(fig, "group_performance.png")
+    if audit.options.error_charts:
+        before = set(plt.get_fignums())
+        try:
+            with plt.rc_context({"text.parse_math": False}):
+                context_charts(features, audit, save)
+        except Exception as exc:  # noqa: BLE001 - retain the original chart set
+            audit.limitations.append(
+                f"Additional charts incomplete ({type(exc).__name__})."
+            )
+        finally:
+            for number in set(plt.get_fignums()) - before:
+                plt.close(number)
     return images

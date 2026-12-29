@@ -108,6 +108,15 @@ def verify_bundle(folder, *, trusted_reference=None):
             "audit-print.html",
             "feature_importance.csv",
         }
+        if audit.schema_version >= 19 and audit.options.error_charts and audit.outputs:
+            allowed.update({"plots/missing_test.png", "plots/correlation_test.png"})
+            if audit.stability and audit.stability.status == "completed":
+                allowed.update(
+                    f"plots/stability_{i}.png"
+                    for i in range(
+                        min(len(audit.stability.rankings), audit.options.plot_outputs)
+                    )
+                )
         for name in manifest.keys() - allowed:
             if not re.fullmatch(
                 r"plots/((importance|dependence|beeswarm)_\d+|waterfall_\d+_\d+|group_performance|class_distribution)\.png",

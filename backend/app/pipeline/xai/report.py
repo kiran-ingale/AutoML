@@ -580,6 +580,9 @@ def render_reports(a, ev, context):
                     block(example.model_dump())
 
     captions = {
+        "missing": "Missing values in the raw test inputs. Darker cells mean more missing values. At most 12 of the first 100 inputs are shown.",
+        "correlation": "Pearson correlation in the test inputs. Blue and red indicate opposite and same-direction linear patterns. The count is the number of finite pairs. A dash means fewer than ten pairs or undefined correlation. Association cannot establish cause.",
+        "stability": "Membership in the leading list across repeated samples. Ties share places. Frequent membership alone cannot identify a consistent winner.",
         "importance": "Feature importance. Longer bars mean greater average influence.",
         "beeswarm": "Contribution distribution. Each dot shows one contribution; the horizontal position gives its direction and size.",
         "waterfall": "One prediction. Red contributions increase the explained score and blue contributions decrease it. The lines show the starting and final scores.",
