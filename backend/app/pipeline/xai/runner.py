@@ -366,6 +366,17 @@ def _calculate(
             raise
         except Exception as exc:  # noqa: BLE001 - isolate optional diagnostics and predictor failures
             a.limitations.append(f"Diagnostics incomplete ({type(exc).__name__}).")
+        if pred is not None and opts.error_charts and not tfm:
+            try:
+                from .error_charts import collect
+
+                chart = collect(r, prepared.y_validation, pred, prob)
+                chart.validate_against(r)
+                a.error_chart = chart
+            except Exception as exc:  # noqa: BLE001 - optional charts must not invalidate verified predictions
+                a.limitations.append(
+                    f"Error chart unavailable ({type(exc).__name__}). Check test size, class count and probability support."
+                )
         if tfm:
             a.reason = "MATLAB adapter pending licensed runtime and Engine verification. No fallback used."
         elif method == "none":

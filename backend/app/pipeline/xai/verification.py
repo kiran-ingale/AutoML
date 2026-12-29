@@ -49,6 +49,7 @@ def reproduce_explanations(
         "class_labels",
         "outputs",
         "stability",
+        "error_chart",
     ):
         if getattr(replay, key) != getattr(saved, key):
             raise ValueError(f"Replayed {key} differs from saved evidence")
@@ -137,6 +138,8 @@ def verify_bundle(folder, *, trusted_reference=None):
         raise ValueError("Evaluation checksum mismatch")
     ev = EvaluationArtifact.model_validate_json(source)
     audit.check_evaluation_labels(ev.result.class_labels)
+    if audit.error_chart is not None:
+        audit.error_chart.validate_against(ev.result)
     if audit.sampling and audit.sampling.population != ev.result.split.test_rows:
         raise ValueError("Sampling population differs from evaluation")
     if (

@@ -23,6 +23,7 @@ class Contract(BaseModel):
 
 
 class Options(Contract):
+    error_charts: bool = False
     contribution_explorer: bool = False
     audience: Literal["beginner", "business", "technical"] = "beginner"
     report_level: Literal["summary", "standard", "detailed"] = "detailed"
@@ -474,10 +475,52 @@ class InputCheck(Contract):
         return self
 
 
+class ErrorBin(Contract):
+    n: int = Field(gt=0, strict=True)
+    estimate: FiniteFloat
+    observed: FiniteFloat
+
+
+class ErrorChart(Contract):
+    matrix: list[list[Annotated[int, Field(ge=0, strict=True)]]] = Field(max_length=12)
+    bins: list[ErrorBin] = Field(min_length=1, max_length=10)
+
+    def validate_against(self, result):
+        n = result.split.test_rows
+        size = len(result.class_labels or [])
+        if (
+            sum(b.n for b in self.bins) != n
+            or len(self.matrix) != size
+            or any(len(row) != size for row in self.matrix)
+        ):
+            raise ValueError("Chart size mismatch")
+        if not size:
+            if any(b.n < 10 for b in self.bins):
+                raise ValueError("Small regression bin")
+            return
+        if sum(map(sum, self.matrix)) != n or any(
+            not (0 <= b.estimate <= 1 and 0 <= b.observed <= 1) for b in self.bins
+        ):
+            raise ValueError("Invalid chart values")
+        total = sum(row[i] for i, row in enumerate(self.matrix))
+        score = next(e for e in result.leaderboard if e.selected).metrics.get(
+            "accuracy"
+        )
+        if not math.isclose(
+            sum(b.n * b.observed for b in self.bins), total, abs_tol=1e-7
+        ) or (
+            score
+            and score.value is not None
+            and not math.isclose(score.value, total / n, rel_tol=1e-5, abs_tol=1e-7)
+        ):
+            raise ValueError("Chart accuracy mismatch")
+
+
 class Audit(Contract):
+    error_chart: ErrorChart | None = None
     schema_version: Literal[
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
-    ] = 18
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19
+    ] = 19
     input_checks: dict[Literal["availability", "pair_sum"], InputCheck] = Field(
         default_factory=dict
     )
@@ -552,6 +595,12 @@ class Audit(Contract):
 
     @model_validator(mode="after")
     def check_result(self):
+        if self.error_chart is not None and (
+            self.schema_version < 19
+            or not self.options.error_charts
+            or not self.provenance.metrics_reproduced
+        ):
+            raise ValueError("Unverified chart")
         if (
             self.schema_version >= 12
             and self.options.individual_examples == "exclude"

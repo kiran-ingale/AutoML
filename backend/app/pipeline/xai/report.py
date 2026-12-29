@@ -587,6 +587,20 @@ def render_reports(a, ev, context):
         "class": "Training class counts. Unequal counts can make overall accuracy harder to interpret.",
         "group": "Group errors and sample counts. Differences are diagnostic findings requiring review.",
     }
+    if a.schema_version >= 19 and a.options.error_charts:
+        section("Where predictions and outcomes differ")
+        if a.error_chart is None:
+            line(
+                "Chart unavailable. Requires verified test predictions and supported group sizes."
+            )
+        else:
+            from .error_charts import describe, matrix_table, plot
+
+            for text in describe(a.error_chart, r):
+                line(text)
+            if a.error_chart.matrix:
+                html.append(matrix_table(a.error_chart, r))
+            html.append(plot(a.error_chart))
     section("Charts explained")
     views = None
     if (
