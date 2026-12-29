@@ -366,6 +366,19 @@ def _calculate(
             raise
         except Exception as exc:  # noqa: BLE001 - isolate optional diagnostics and predictor failures
             a.limitations.append(f"Diagnostics incomplete ({type(exc).__name__}).")
+        if opts.calibration_by_group and not tfm:
+            try:
+                from .calibration import calculate
+
+                calculate(
+                    a, test, prepared.y_validation, pred, prob, r.class_labels, timer
+                )
+            except AnalysisTimeout:
+                raise
+            except Exception as exc:  # noqa: BLE001 - optional comparison
+                a.limitations.append(
+                    f"Group calibration unavailable ({type(exc).__name__})."
+                )
         if opts.column_limit:
             try:
                 from .quality import inspect_inputs

@@ -23,6 +23,7 @@ class Contract(BaseModel):
 
 
 class Options(Contract):
+    calibration_by_group: bool = False
     column_limit: int = Field(default=0, ge=0, le=100, strict=True)
     include_outcomes: bool = False
 
@@ -538,13 +539,60 @@ class ColumnCheck(Contract):
     notes: list[str]
 
 
+class BandCheck(Contract):
+    group: str
+    band: int = Field(ge=0, le=4)
+    n: int = Field(gt=0)
+    other: int = Field(gt=0)
+    correct: int = Field(ge=0)
+    other_correct: int = Field(ge=0)
+    confidence: Fraction
+    other_confidence: Fraction
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if (
+            self.correct > self.n
+            or self.other_correct > self.other
+            or any(
+                not self.band / 5 - 1e-9 <= v <= (self.band + 1) / 5 + 1e-9
+                for v in (self.confidence, self.other_confidence)
+            )
+        ):
+            raise ValueError("Inconsistent calibration band")
+        return self
+
+
 class Audit(Contract):
+    calibration: list[BandCheck] = Field(default_factory=list, max_length=100)
     columns_reviewed: list[ColumnCheck] = Field(default_factory=list, max_length=100)
     local_outcomes: list[str | FiniteFloat] = Field(default_factory=list, max_length=20)
     error_chart: ErrorChart | None = None
     schema_version: Literal[
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22
-    ] = 22
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+    ] = 23
     input_checks: dict[Literal["availability", "pair_sum"], InputCheck] = Field(
         default_factory=dict
     )
@@ -619,6 +667,16 @@ class Audit(Contract):
 
     @model_validator(mode="after")
     def check_result(self):
+        if self.calibration and (
+            self.schema_version < 23
+            or not self.options.calibration_by_group
+            or not self.options.protected
+            or not self.provenance.metrics_reproduced
+            or any(
+                min(c.n, c.other) < self.options.minimum_group for c in self.calibration
+            )
+        ):
+            raise ValueError("Group calibration requires sufficient verified evidence")
         if self.columns_reviewed and (
             self.schema_version < 22
             or len(self.columns_reviewed) > self.options.column_limit

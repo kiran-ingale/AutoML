@@ -46,6 +46,7 @@ def reproduce_explanations(
         "predicted_labels",
         "local_outcomes",
         "columns_reviewed",
+        "calibration",
         "feature_map",
         "tree_spec",
         "class_labels",
@@ -149,6 +150,11 @@ def verify_bundle(folder, *, trusted_reference=None):
         raise ValueError("Evaluation checksum mismatch")
     ev = EvaluationArtifact.model_validate_json(source)
     audit.check_evaluation_labels(ev.result.class_labels)
+    if audit.calibration and (
+        not ev.result.class_labels
+        or any(c.n + c.other > ev.result.split.test_rows for c in audit.calibration)
+    ):
+        raise ValueError("Group calibration differs from evaluation scope")
     for c in audit.columns_reviewed:
         if (
             c.train_missing + c.distinct > ev.result.split.training_rows

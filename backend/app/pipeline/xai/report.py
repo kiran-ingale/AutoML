@@ -369,6 +369,12 @@ def render_reports(a, ev, context):
                         line(
                             f"Review differences above {a.options.gap:.1%} of the average absolute error on eligible rows."
                         )
+    if a.schema_version >= 23 and a.options.calibration_by_group and not brief:
+        from .calibration import explain
+
+        section("Do predicted probabilities match results across groups?")
+        for message in explain(a):
+            line(message)
     if a.schema_version >= 22 and a.options.column_limit and not brief:
         from .quality import describe_columns
 
@@ -718,8 +724,11 @@ def render_reports(a, ev, context):
             "predicted_labels",
             "local_outcomes",
             "columns_reviewed",
+            "calibration",
         },
     )
+    if a.schema_version < 23:
+        evidence["options"].pop("calibration_by_group")
     if a.schema_version < 22:
         evidence["options"].pop("column_limit")
     if a.schema_version < 21:
