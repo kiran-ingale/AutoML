@@ -366,6 +366,17 @@ def _calculate(
             raise
         except Exception as exc:  # noqa: BLE001 - isolate optional diagnostics and predictor failures
             a.limitations.append(f"Diagnostics incomplete ({type(exc).__name__}).")
+        if opts.column_limit:
+            try:
+                from .quality import inspect_inputs
+
+                inspect_inputs(a, prepared, timer)
+            except AnalysisTimeout:
+                raise
+            except Exception as exc:  # noqa: BLE001 - optional dictionary
+                a.limitations.append(
+                    f"Column review incomplete ({type(exc).__name__})."
+                )
         if pred is not None and opts.error_charts and not tfm:
             try:
                 from .error_charts import collect

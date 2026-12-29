@@ -45,6 +45,7 @@ def reproduce_explanations(
         "sampling",
         "predicted_labels",
         "local_outcomes",
+        "columns_reviewed",
         "feature_map",
         "tree_spec",
         "class_labels",
@@ -148,6 +149,13 @@ def verify_bundle(folder, *, trusted_reference=None):
         raise ValueError("Evaluation checksum mismatch")
     ev = EvaluationArtifact.model_validate_json(source)
     audit.check_evaluation_labels(ev.result.class_labels)
+    for c in audit.columns_reviewed:
+        if (
+            c.train_missing + c.distinct > ev.result.split.training_rows
+            or c.test_missing + max(c.unseen or 0, c.unusual or 0)
+            > ev.result.split.test_rows
+        ):
+            raise ValueError("Column review exceeds split counts")
     if audit.error_chart is not None:
         audit.error_chart.validate_against(ev.result)
     if audit.sampling and audit.sampling.population != ev.result.split.test_rows:

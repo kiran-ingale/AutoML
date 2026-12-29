@@ -369,6 +369,12 @@ def render_reports(a, ev, context):
                         line(
                             f"Review differences above {a.options.gap:.1%} of the average absolute error on eligible rows."
                         )
+    if a.schema_version >= 22 and a.options.column_limit and not brief:
+        from .quality import describe_columns
+
+        section("Input dictionary and quality checks")
+        for message in describe_columns(a, r):
+            line(message)
     if a.schema_version >= 16 and not brief:
         from .journey import journey
 
@@ -711,8 +717,11 @@ def render_reports(a, ev, context):
             "stability",
             "predicted_labels",
             "local_outcomes",
+            "columns_reviewed",
         },
     )
+    if a.schema_version < 22:
+        evidence["options"].pop("column_limit")
     if a.schema_version < 21:
         evidence["options"].pop("include_outcomes")
     if a.schema_version < 19:

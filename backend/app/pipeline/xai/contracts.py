@@ -23,6 +23,7 @@ class Contract(BaseModel):
 
 
 class Options(Contract):
+    column_limit: int = Field(default=0, ge=0, le=100, strict=True)
     include_outcomes: bool = False
 
     @model_validator(mode="after")
@@ -526,12 +527,24 @@ class ErrorChart(Contract):
             raise ValueError("Chart accuracy mismatch")
 
 
+class ColumnCheck(Contract):
+    name: str
+    kind: Literal["numeric", "categorical", "empty", "boolean"]
+    train_missing: int = Field(ge=0)
+    test_missing: int = Field(ge=0)
+    distinct: int = Field(ge=0)
+    unusual: int | None = Field(ge=0)
+    unseen: int | None = Field(ge=0)
+    notes: list[str]
+
+
 class Audit(Contract):
+    columns_reviewed: list[ColumnCheck] = Field(default_factory=list, max_length=100)
     local_outcomes: list[str | FiniteFloat] = Field(default_factory=list, max_length=20)
     error_chart: ErrorChart | None = None
     schema_version: Literal[
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21
-    ] = 21
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22
+    ] = 22
     input_checks: dict[Literal["availability", "pair_sum"], InputCheck] = Field(
         default_factory=dict
     )
@@ -606,6 +619,13 @@ class Audit(Contract):
 
     @model_validator(mode="after")
     def check_result(self):
+        if self.columns_reviewed and (
+            self.schema_version < 22
+            or len(self.columns_reviewed) > self.options.column_limit
+            or len({c.name for c in self.columns_reviewed})
+            != len(self.columns_reviewed)
+        ):
+            raise ValueError("Column review differs from the requested scope")
         expected_cases = (
             len(self.outputs[0].examples[: self.options.report_examples])
             if self.outputs
