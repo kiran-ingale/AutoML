@@ -23,6 +23,16 @@ class Contract(BaseModel):
 
 
 class Options(Contract):
+    include_outcomes: bool = False
+
+    @model_validator(mode="after")
+    def require_permission(self):
+        if self.include_outcomes and self.individual_examples != "include":
+            raise ValueError(
+                "Outcome display requires explicit individual example consent"
+            )
+        return self
+
     error_charts: bool = False
     contribution_explorer: bool = False
     audience: Literal["beginner", "business", "technical"] = "beginner"
@@ -517,10 +527,11 @@ class ErrorChart(Contract):
 
 
 class Audit(Contract):
+    local_outcomes: list[str | FiniteFloat] = Field(default_factory=list, max_length=20)
     error_chart: ErrorChart | None = None
     schema_version: Literal[
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20
-    ] = 20
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21
+    ] = 21
     input_checks: dict[Literal["availability", "pair_sum"], InputCheck] = Field(
         default_factory=dict
     )
@@ -595,6 +606,20 @@ class Audit(Contract):
 
     @model_validator(mode="after")
     def check_result(self):
+        expected_cases = (
+            len(self.outputs[0].examples[: self.options.report_examples])
+            if self.outputs
+            and self.status == "completed"
+            and self.schema_version >= 21
+            and self.options.report_level != "summary"
+            and self.options.include_outcomes
+            else 0
+        )
+        if len(self.local_outcomes) != expected_cases or any(
+            (v not in self.class_labels if self.class_labels else isinstance(v, str))
+            for v in self.local_outcomes
+        ):
+            raise ValueError("Outcome count or class differs from displayed cases")
         if self.error_chart is not None and (
             self.schema_version < 19
             or not self.options.error_charts

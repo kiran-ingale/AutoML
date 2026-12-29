@@ -433,6 +433,10 @@ def _calculate(
                 a.predicted_labels = [
                     names[value] for value in pred[positions[: opts.local]].tolist()
                 ]
+            if opts.include_outcomes:
+                from .cases import outcomes
+
+                a.local_outcomes = outcomes(a, prepared, r)
             del contributions
             a.limitations.append(
                 "Native TreeSHAP uses fitted tree path counts. Training reference rows are for duplicate screening only."
@@ -460,4 +464,5 @@ def _calculate(
         a.sampling = None
         a.stability = None
         a.predicted_labels = []
+        a.local_outcomes = []
     return a, ev, summary

@@ -598,6 +598,18 @@ def render_reports(a, ev, context):
                 if detailed:
                     block(example.model_dump())
 
+    if (
+        a.schema_version >= 21
+        and include
+        and a.outputs
+        and a.outputs[0].examples
+        and a.options.report_examples
+    ):
+        from .cases import compare_cases
+
+        section("Reading individual predictions")
+        for message in compare_cases(a, r, profile):
+            line(message)
     captions = {
         "missing": "Missing values in the raw test inputs. Darker cells mean more missing values. At most 12 of the first 100 inputs are shown.",
         "correlation": "Pearson correlation in the test inputs. Blue and red indicate opposite and same-direction linear patterns. The count is the number of finite pairs. A dash means fewer than ten pairs or undefined correlation. Association cannot establish cause.",
@@ -698,8 +710,18 @@ def render_reports(a, ev, context):
             "sampling",
             "stability",
             "predicted_labels",
+            "local_outcomes",
         },
     )
+    if a.schema_version < 21:
+        evidence["options"].pop("include_outcomes")
+    if a.schema_version < 19:
+        evidence.pop("error_chart")
+        evidence["options"].pop("error_charts")
+    if a.schema_version < 18:
+        evidence["options"].pop("contribution_explorer")
+    if a.schema_version < 17:
+        evidence["options"].pop("audience")
     if a.schema_version < 12:
         for key in ("max_source_cells", "max_csv_bytes"):
             evidence["options"].pop(key)

@@ -44,6 +44,7 @@ def reproduce_explanations(
         "explained_indices",
         "sampling",
         "predicted_labels",
+        "local_outcomes",
         "feature_map",
         "tree_spec",
         "class_labels",
