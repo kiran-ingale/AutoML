@@ -340,6 +340,12 @@ def render_reports(a, ev, context):
                         line(
                             f"Review differences above {a.options.gap:.1%} of the average absolute error on eligible rows."
                         )
+    if a.schema_version >= 16 and not brief:
+        from .journey import journey
+
+        section("How your data became a prediction")
+        for number, (stage, detail) in enumerate(journey(a, r, context), 1):
+            line(f"{number}. {stage} — {detail}")
     section("Warnings and suggested actions")
     if decision:
         alerts = [
