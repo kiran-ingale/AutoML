@@ -238,7 +238,14 @@ def render_reports(a, ev, context):
         for explanation in guide(a, r, profile, brief):
             line(explanation)
         if not brief and r.primary_metric in FORMULAS:
-            html.append("<details><summary>How the main score is calculated</summary>")
+            if a.schema_version >= 20 and not detailed:
+                html.append(
+                    '<details class="formula"><summary>How the main score is calculated</summary>'
+                )
+            else:
+                html.append(
+                    "<details><summary>How the main score is calculated</summary>"
+                )
             md.append("### How the main score is calculated")
             line(f"{r.primary_metric} — {FORMULAS[r.primary_metric]}")
             html.append("</details>")
@@ -267,6 +274,18 @@ def render_reports(a, ev, context):
                 )
     if decision:
         section("Why this model and how did it compare?")
+        if a.schema_version >= 20:
+            from .selection import explain_route, score_table, tradeoffs
+
+            for text in explain_route(r, route, ev.engine):
+                if not brief or text.startswith(
+                    ("Check the handoff", "The routing row count", "The router did not")
+                ):
+                    line(text)
+            if not brief:
+                html.append(score_table(r))
+                for text in tradeoffs(r, route):
+                    line(text)
         for text in decision.comparison:
             if not brief or text.startswith(
                 (
@@ -751,6 +770,14 @@ def finish_reports(md, html, context, brief=False, explorer_views=None):
     toolbar = '<nav class="toolbar"><a href="audit-print.html">Open printable report</a><p>Use your browser Print command to print or save as PDF. Review warnings before using these results.</p></nav>'
     write("audit.html", header + toolbar + content + screen + "</body></html>")
     print_content = content.replace("<details>", "<details open>")
+    print_content = (
+        print_content.replace(
+            '<details class="formula"><summary>How the main score is calculated</summary>',
+            '<div class="formula"><strong>How the main score is calculated</strong>',
+        ).replace("</details>", "</div>", 1)
+        if '<details class="formula">' in content
+        else print_content
+    )
     print_note = " Technical details are expanded." if "<details>" in content else ""
     write(
         "audit-print.html",

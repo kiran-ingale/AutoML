@@ -41,7 +41,10 @@ def test_reader(tmp_path, audience, expected, level):
     for name in ["audit.md", "audit.html", "audit-print.html"]:
         text = (folder / name).read_text(encoding="utf8")
         assert ("How the main score is calculated" in text) == (level != "summary")
-        if name == "audit-print.html" and level != "summary":
+        if name == "audit-print.html" and level == "standard":
+            assert '<div class="formula"><strong>How the main score' in text
+            assert "<details" not in text
+        if name == "audit-print.html" and level == "detailed":
             assert "<details open><summary>How the main score" in text
         assert expected in text and ("Supplied definition of a" in text) == (
             level != "summary"
