@@ -40,9 +40,17 @@ def read_evaluation(run: Run) -> EvaluationRead:
     response = EvaluationRead(
         run_id=run.id, attempt_id=attempt_id, status="unavailable"
     )
-    if run.status in {"queued", "running"}:
+    if run.status == "cancelled":
+        response.status = "cancelled"
+        response.detail = "Training was cancelled."
+        return response
+    if run.status in {"queued", "running", "cancelling"}:
         response.status = "pending"
-        response.detail = "Training or evaluation is in progress."
+        response.detail = (
+            "Cancellation requested."
+            if run.status == "cancelling"
+            else "Training or evaluation is in progress."
+        )
         return response
     if run.status == "failed":
         response.status = "failed"

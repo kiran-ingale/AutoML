@@ -18,6 +18,7 @@ class RunRead(BaseModel):
     profile: DatasetProfile | None
     preprocessing: PreprocessingSummary | None
     training_config: dict[str, Any] | None
+    training_attempt_id: UUID | None = None
     leaderboard: list[dict[str, Any]] | None
     error_stage: str | None
     error_message: str | None

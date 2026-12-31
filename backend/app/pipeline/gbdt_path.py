@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -116,6 +117,7 @@ def train_autogluon(
     output_directory: Path,
     time_limit_seconds: int,
     evaluation_metric: EvaluationMetric | None = None,
+    before_evaluation: Callable[[], None] | None = None,
 ) -> TrainingResult:
     metric = evaluation_metric or DEFAULT_METRIC[task_type]
     if task_type == "classification":
@@ -169,6 +171,8 @@ def train_autogluon(
             f"AutoGluon training failed ({type(exc).__name__})."
         ) from exc
 
+    if before_evaluation is not None:
+        before_evaluation()
     try:
         # The outer split is never supplied to fit, calibration, or model selection.
         test_features = prepared.X_validation_raw

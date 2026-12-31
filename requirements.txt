@@ -44,9 +44,7 @@ shap>=0.44.0
 # LLM / Agent Layer
 openai>=1.10.0   # Alternative: OpenAI GPT API
 
-# Background Jobs (MVP uses FastAPI BackgroundTasks; Celery for later)
-# celery>=5.3.0
-# redis>=5.0.0
+# The SQL training queue uses the existing SQLAlchemy and PostgreSQL dependencies.
 
 # Testing
 pytest>=7.4.0

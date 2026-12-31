@@ -18,6 +18,7 @@ REGRESSION_METRICS = {
     "mean_absolute_error",
     "r2",
 }
+LOWER_IS_BETTER = {"root_mean_squared_error", "mean_absolute_error", "log_loss"}
 
 
 class TrainingRequest(BaseModel):

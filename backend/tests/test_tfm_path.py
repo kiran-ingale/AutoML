@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 
 import pandas as pd
@@ -6,6 +7,45 @@ from sklearn.dummy import DummyClassifier, DummyRegressor
 
 from backend.app.pipeline import tfm_path
 from backend.app.pipeline.preprocessing import prepare_dataset
+
+
+@pytest.mark.parametrize(
+    ("task", "filename", "digest_name"),
+    [
+        (
+            "classification",
+            tfm_path.TABICL_CLASSIFICATION_CHECKPOINT,
+            "TABICL_CLASSIFICATION_SHA256",
+        ),
+        (
+            "regression",
+            tfm_path.TABICL_REGRESSION_CHECKPOINT,
+            "TABICL_REGRESSION_SHA256",
+        ),
+    ],
+)
+def test_pinned_tabicl_weights_are_checked_before_use(
+    tmp_path, monkeypatch, task, filename, digest_name
+):
+    import huggingface_hub
+
+    checkpoint = tmp_path / filename
+    checkpoint.write_bytes(b"fixture")
+
+    def download(**kwargs):
+        assert kwargs == {
+            "repo_id": tfm_path.TABICL_REPO,
+            "revision": tfm_path.TABICL_REVISION,
+            "filename": filename,
+        }
+        return str(checkpoint)
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+    monkeypatch.setattr(tfm_path, digest_name, hashlib.sha256(b"fixture").hexdigest())
+    assert tfm_path._download_tabicl_checkpoint(task) == checkpoint
+    checkpoint.write_bytes(b"damaged")
+    with pytest.raises(tfm_path.TrainingError, match="SHA-256"):
+        tfm_path._download_tabicl_checkpoint(task)
 
 
 class PersistableDummyClassifier(DummyClassifier):

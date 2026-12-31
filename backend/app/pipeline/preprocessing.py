@@ -33,14 +33,27 @@ class PreparedDataset:
     summary: PreprocessingSummary
 
 
-def prepare_dataset(
+@dataclass(frozen=True)
+class DatasetSplit:
+    X_train: pd.DataFrame
+    X_test: pd.DataFrame
+    y_train: pd.Series
+    y_test: pd.Series
+    numeric_columns: list[str]
+    categorical_columns: list[str]
+    rows_without_target: int
+    missing_feature_values: int
+    method: Literal["random", "stratified"]
+
+
+def split_dataset(
     dataframe: pd.DataFrame,
     *,
     target_column: str,
     task_type: TaskType,
     test_size: float = 0.2,
     random_state: int = 42,
-) -> PreparedDataset:
+) -> DatasetSplit:
     if dataframe.empty:
         raise PreprocessingError("Dataset must contain at least one row.")
     if not 0 < test_size < 1:
@@ -123,6 +136,42 @@ def prepare_dataset(
     except ValueError as exc:
         raise PreprocessingError(f"Could not split dataset: {exc}") from exc
 
+    return DatasetSplit(
+        X_train,
+        X_validation,
+        y_train,
+        y_validation,
+        numeric_columns,
+        categorical_columns,
+        rows_without_target,
+        missing_feature_values,
+        split_method,
+    )
+
+
+def prepare_dataset(
+    dataframe: pd.DataFrame,
+    *,
+    target_column: str,
+    task_type: TaskType,
+    test_size: float = 0.2,
+    random_state: int = 42,
+) -> PreparedDataset:
+    split = split_dataset(
+        dataframe,
+        target_column=target_column,
+        task_type=task_type,
+        test_size=test_size,
+        random_state=random_state,
+    )
+    X_train, X_validation = split.X_train, split.X_test
+    y_train, y_validation = split.y_train, split.y_test
+    numeric_columns, categorical_columns = (
+        split.numeric_columns,
+        split.categorical_columns,
+    )
+    missing_feature_values = split.missing_feature_values
+    rows_without_target = split.rows_without_target
     constant_columns = [
         str(column)
         for column in X_train.columns
@@ -236,10 +285,10 @@ def prepare_dataset(
     summary = PreprocessingSummary(
         target_column=target_column,
         task_type=task_type,
-        split_method=split_method,
+        split_method=split.method,
         test_size=test_size,
         random_state=random_state,
-        original_rows=rows_before_target_filter,
+        original_rows=len(dataframe),
         rows_without_target=rows_without_target,
         training_rows=len(y_train),
         validation_rows=len(y_validation),

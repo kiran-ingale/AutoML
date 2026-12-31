@@ -177,6 +177,42 @@ def _classification_scores(
     )
 
 
+def validation_metric(
+    *,
+    metric: EvaluationMetric,
+    y_fit: pd.Series,
+    y_valid: pd.Series,
+    predictions: Any,
+    probabilities: Any = None,
+    probability_classes: Any = None,
+) -> Metric:
+    """Reuse the product's metric definitions without creating a final-test result."""
+    if y_fit.index.intersection(y_valid.index).size:
+        raise EvaluationError("Inner fit and validation rows overlap.")
+    if isinstance(predictions, pd.Series) and not predictions.index.equals(
+        y_valid.index
+    ):
+        raise EvaluationError("Validation prediction order differs from the labels.")
+    values = np.asarray(predictions)
+    if values.shape != (len(y_valid),):
+        raise EvaluationError("Expected one prediction per validation row.")
+    if metric in {"root_mean_squared_error", "mean_absolute_error", "r2"}:
+        scores = _regression_scores("trial", y_valid, values)
+    else:
+        scores = _classification_scores(
+            "trial",
+            y_valid,
+            values,
+            LabelEncoder().fit(y_fit),
+            probabilities,
+            probability_classes,
+        )
+    result = scores.metrics[metric]
+    if result.value is None:
+        raise EvaluationError(f"Validation metric {metric} is undefined.")
+    return result
+
+
 def _rank(entries: list[LeaderboardEntry], metric: EvaluationMetric) -> None:
     scores = {entry.model: signed_score(entry.metrics[metric]) for entry in entries}
 

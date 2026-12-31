@@ -1,5 +1,6 @@
 import hashlib
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -25,6 +26,9 @@ TABICL_REGRESSION_CHECKPOINT = "tabicl-regressor-v2-20260212.ckpt"
 TABICL_CLASSIFICATION_SHA256 = (
     "bdc7dbd5e4ff21f8f0456fcf90c6b7cdf72dbea960f2d05b19bec19f9b3d4ed0"
 )
+TABICL_REGRESSION_SHA256 = (
+    "0db9cb538f114e79026bf08f45f41ad8dd7ad2de2aaca9a5ca8cd3bd9748ae7a"
+)
 
 
 def train_tfm(
@@ -36,6 +40,7 @@ def train_tfm(
     evaluation_metric: EvaluationMetric | None = None,
     random_state: int = 42,
     device: Literal["cpu", "cuda"] = "cpu",
+    before_evaluation: Callable[[], None] | None = None,
 ) -> TrainingResult:
     metric = evaluation_metric or DEFAULT_METRIC[task_type]
     if task_type == "classification":
@@ -78,6 +83,8 @@ def train_tfm(
             f"{engine} training failed ({type(exc).__name__})."
         ) from exc
 
+    if before_evaluation is not None:
+        before_evaluation()
     try:
         name = type(model).__name__
         predictions = model.predict(prepared.X_validation_raw)
@@ -146,7 +153,7 @@ def _create_tfm(
 
 
 def _download_tabicl_checkpoint(task_type: TaskType) -> Path:
-    """Resolve TabICL weights from a fixed Hub commit and check known hash."""
+    """Check the file against its Git LFS SHA-256 at the pinned Hub commit."""
     try:
         from huggingface_hub import hf_hub_download
 
@@ -162,16 +169,19 @@ def _download_tabicl_checkpoint(task_type: TaskType) -> Path:
                 revision=TABICL_REVISION,
             )
         )
-        if task_type == "classification":
-            checksum = hashlib.sha256()
-            with path.open("rb") as checkpoint_file:
-                for block in iter(lambda: checkpoint_file.read(1024 * 1024), b""):
-                    checksum.update(block)
-            digest = checksum.hexdigest()
-            if digest.lower() != TABICL_CLASSIFICATION_SHA256:
-                raise TrainingError(
-                    "The pinned TabICL classifier checkpoint failed its SHA-256 check."
-                )
+        expected = (
+            TABICL_CLASSIFICATION_SHA256
+            if task_type == "classification"
+            else TABICL_REGRESSION_SHA256
+        )
+        checksum = hashlib.sha256()
+        with path.open("rb") as checkpoint_file:
+            for block in iter(lambda: checkpoint_file.read(1024 * 1024), b""):
+                checksum.update(block)
+        if checksum.hexdigest() != expected:
+            raise TrainingError(
+                f"The pinned TabICL {task_type} checkpoint failed its SHA-256 check."
+            )
         return path
     except ImportError as exc:
         raise TrainingError(

@@ -78,6 +78,6 @@ class EvaluationArtifact(BaseModel):
 class EvaluationRead(BaseModel):
     run_id: UUID
     attempt_id: UUID | None = None
-    status: Literal["pending", "completed", "failed", "unavailable"]
+    status: Literal["pending", "completed", "failed", "cancelled", "unavailable"]
     detail: str | None = None
     evaluation: EvaluationArtifact | None = None

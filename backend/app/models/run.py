@@ -16,7 +16,7 @@ class Run(Base):
     __tablename__ = "runs"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('queued', 'running', 'succeeded', 'failed')",
+            "status IN ('queued', 'running', 'cancelling', 'cancelled', 'succeeded', 'failed')",
             name="status_valid",
         ),
     )
@@ -28,6 +28,7 @@ class Run(Base):
     profile: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     preprocessing: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     training_config: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    training_attempt_id: Mapped[UUID | None] = mapped_column(Uuid)
     leaderboard: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     error_stage: Mapped[str | None] = mapped_column(String(64))
     error_message: Mapped[str | None] = mapped_column(String)
