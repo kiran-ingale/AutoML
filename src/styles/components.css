@@ -1,0 +1,252 @@
+/* Routing switchyard */
+.yard {
+  margin: 0 0 var(--space-6);
+}
+
+.yard svg {
+  width: 100%;
+  font-size: 17px;
+  fill: var(--ink);
+}
+
+.track {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 7;
+}
+
+.track.on {
+  stroke: var(--ink);
+}
+
+.gbdt.on {
+  stroke: var(--tree);
+}
+
+.tfm.on {
+  stroke: var(--tfm);
+}
+
+.moving {
+  stroke-dasharray: 14 8;
+  animation: run 1s linear infinite;
+}
+
+@keyframes run {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+
+figcaption,
+.hint {
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+}
+
+/* Forms & buttons */
+form {
+  display: grid;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  align-items: end;
+}
+
+label {
+  display: grid;
+  gap: 0.3rem;
+  font-weight: 600;
+}
+
+.field-note {
+  font-weight: 400;
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  padding: 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: inherit;
+  width: 100%;
+}
+
+button {
+  font: inherit;
+  font-weight: 600;
+  padding: 0.7rem 1.4rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--signal);
+  color: var(--ink);
+  cursor: pointer;
+  justify-self: start;
+}
+
+button.quiet {
+  background: transparent;
+  border: 1px solid currentColor;
+  color: inherit;
+}
+
+button.small {
+  padding: 0.35rem 0.75rem;
+  font-size: 0.85rem;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+/* Alerts & inline notices */
+.alert {
+  background: var(--status-error-bg);
+  color: var(--status-error);
+  padding: 0.8rem var(--space-4);
+  border-left: 4px solid var(--status-error-border);
+  margin-bottom: var(--space-4);
+}
+
+.alert-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+/* Tables */
+.scroll {
+  overflow-x: auto;
+  margin: var(--space-4) 0;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.55rem 0.8rem;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+th::first-letter {
+  text-transform: uppercase;
+}
+
+.pick {
+  background: var(--signal-soft);
+}
+
+.tag {
+  margin-left: var(--space-2);
+  font-size: 0.8rem;
+  color: var(--tree);
+}
+
+/* Health status pill (header) */
+.health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.28rem 0.7rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.82rem;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  cursor: pointer;
+}
+
+.health-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--line);
+  flex-shrink: 0;
+}
+
+.health-pill.ready .health-dot {
+  background: #34d399;
+}
+
+.health-pill.degraded .health-dot {
+  background: var(--signal);
+}
+
+.health-pill.offline .health-dot {
+  background: #f87171;
+}
+
+/* Recent local run IDs */
+.recent-runs {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line-subtle);
+}
+
+.recent-runs-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--space-2);
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+}
+
+.recent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.recent-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.recent-open {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  padding: 0.3rem 0.65rem;
+}
+
+/* Error boundary */
+.error-boundary {
+  max-width: 640px;
+  margin: 10vh auto;
+  background: var(--card);
+  padding: var(--space-8);
+  border-top: 4px solid var(--status-error-border);
+  box-shadow: var(--shadow-card);
+}
+
+.error-boundary-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}

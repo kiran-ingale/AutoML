@@ -1,0 +1,340 @@
+/* ============================================================
+   Phase 4: Two-Gate Routing, Preprocessing & Training Progress
+   ============================================================ */
+
+.routing-card {
+  display: grid;
+  gap: 1.1rem;
+}
+
+.route-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.route-summary-item {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.7rem 0.85rem;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.route-summary-item strong {
+  font-size: 0.92rem;
+  color: var(--ink);
+  text-transform: capitalize;
+}
+
+/* Two-gate SVG */
+.routing-svg-wrap {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.75rem;
+  overflow-x: auto;
+}
+
+.routing-svg {
+  width: 100%;
+  min-width: 600px;
+  display: block;
+}
+
+.r-track {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.r-track.active {
+  stroke: var(--ink);
+}
+
+.r-track.gbdt.active {
+  stroke: var(--tree);
+}
+
+.r-track.tfm.active {
+  stroke: var(--tfm);
+}
+
+.r-gate {
+  fill: #fff;
+  stroke: var(--line);
+  stroke-width: 2.5;
+}
+
+.r-gate.passed {
+  fill: var(--tree-soft);
+  stroke: var(--tree);
+}
+
+.r-gate.failed {
+  fill: var(--signal-soft);
+  stroke: var(--signal);
+}
+
+.r-gate.evaluating {
+  fill: var(--tfm-soft);
+  stroke: var(--tfm);
+}
+
+.r-gate.skipped {
+  fill: var(--status-muted-bg);
+  stroke: var(--line);
+  stroke-dasharray: 5 4;
+}
+
+.r-gate-title {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  fill: var(--ink);
+}
+
+.r-gate-sub {
+  font-size: 11px;
+  fill: var(--ink-muted);
+}
+
+.r-label-sm {
+  font-size: 12px;
+  font-weight: 600;
+  fill: var(--ink-muted);
+}
+
+.r-node {
+  fill: #fff;
+  stroke: var(--line);
+  stroke-width: 2.5;
+}
+
+.r-node.tfm.selected {
+  fill: var(--tfm-soft);
+  stroke: var(--tfm);
+}
+
+.r-node.gbdt.selected {
+  fill: var(--tree-soft);
+  stroke: var(--tree);
+}
+
+.r-node-title {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  fill: var(--ink);
+}
+
+.r-node-sub {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  fill: var(--ink-muted);
+}
+
+/* Gate & Branch cards */
+.gate-cards-grid,
+.branch-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.gate-card,
+.branch-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 0.95rem 1.05rem;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.gate-card.passed {
+  border-left-color: var(--tree);
+}
+
+.gate-card.failed {
+  border-left-color: var(--signal);
+}
+
+.gate-card.evaluating {
+  border-left-color: var(--tfm);
+}
+
+.gate-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.gate-card-head h3 {
+  margin: 0;
+  font-size: 0.96rem;
+}
+
+.gate-card-desc {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--ink-muted);
+}
+
+.gate-notes {
+  margin: 0.25rem 0 0;
+  padding-left: 1.15rem;
+  font-size: 0.85rem;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.branch-card.tfm.selected {
+  border-left-color: var(--tfm);
+  background: var(--tfm-soft);
+}
+
+.branch-card.gbdt.selected {
+  border-left-color: var(--tree);
+  background: var(--tree-soft);
+}
+
+.branch-card.unselected {
+  opacity: 0.72;
+}
+
+/* Route metadata */
+.rationale-box {
+  margin: 0 0 1rem;
+  padding: 0.9rem 1rem;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-subtle);
+  border-left: 4px solid var(--ink);
+  border-radius: var(--radius-sm);
+}
+
+.route-exclusions {
+  margin-top: 0.75rem;
+  border: 1px solid var(--line-subtle);
+  background: var(--surface-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 1rem;
+}
+
+.route-exclusions summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.route-exclusions ul {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+  font-size: 0.88rem;
+}
+
+/* Preprocessing Panel */
+.prep-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9rem;
+  margin-bottom: 1rem;
+}
+
+.prep-columns-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.prep-col-block {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.85rem;
+}
+
+.prep-col-block h3 {
+  margin: 0 0 0.55rem;
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.col-chip {
+  padding: 0.16rem 0.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+/* Training Progress stage strip */
+.stage-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.stage-step {
+  text-align: center;
+  padding: 0.45rem 0.5rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: capitalize;
+  color: var(--ink-muted);
+}
+
+.stage-step.done {
+  background: var(--tree-soft);
+  border-color: var(--tree);
+  color: var(--tree);
+}
+
+.stage-step.failed {
+  background: var(--status-error-bg);
+  border-color: var(--status-error-border);
+  color: var(--status-error);
+}
+
+.stage-step.active {
+  border-style: dashed;
+  border-color: var(--signal);
+  color: var(--ink);
+}
+
+@media (max-width: 1023px) {
+  .route-summary-strip,
+  .prep-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .prep-columns-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 639px) {
+  .route-summary-strip,
+  .prep-kpi-grid,
+  .gate-cards-grid,
+  .branch-cards-grid,
+  .stage-strip {
+    grid-template-columns: 1fr;
+  }
+}
